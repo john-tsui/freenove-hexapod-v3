@@ -94,6 +94,9 @@ def parse_telemetry(payload: bytes) -> dict | None:
     mode = "Active" if payload[5] else "Sleep"
     body_lift = payload[6]
     leg_z = [payload[7 + i] - 64 for i in range(6)]
+    u3 = (payload[13] * 128 + payload[14]) / 100.0 if len(payload) >= 18 else None
+    u4 = (payload[15] * 128 + payload[16]) / 100.0 if len(payload) >= 18 else None
+    rail_fault = payload[17] if len(payload) >= 18 else 0
     return {
         "voltage": voltage,
         "power_on": power_on,
@@ -101,6 +104,9 @@ def parse_telemetry(payload: bytes) -> dict | None:
         "mode": mode,
         "body_lift": body_lift,
         "leg_z": leg_z,
+        "u3": u3,
+        "u4": u4,
+        "rail_fault": rail_fault,
     }
 
 
@@ -130,10 +136,21 @@ def main() -> int:
                     if stats:
                         pwr = "ON " if stats["power_on"] else "OFF"
                         legs = " ".join(f"L{i+1}:{z:+3d}" for i, z in enumerate(stats["leg_z"]))
+                        rails = ""
+                        if stats["u3"] is not None and stats["u4"] is not None:
+                            rails = f" | U3(L):{stats['u3']:4.2f}V U4(R):{stats['u4']:4.2f}V"
+                        alert = ""
+                        if stats["rail_fault"]:
+                            sides = []
+                            if stats["rail_fault"] & 1:
+                                sides.append("LEFT(L1-3)")
+                            if stats["rail_fault"] & 2:
+                                sides.append("RIGHT(L4-6)")
+                            alert = f"  *** STALL/SAG: {'+'.join(sides)} ***"
                         ts = time.strftime("%H:%M:%S")
                         print(
-                            f"[{ts}] Batt: {stats['voltage']:5.2f}V | Servos: {pwr} | "
-                            f"{stats['state']:9s} ({stats['mode']:6s}) | Height: {stats['body_lift']:2d}mm | {legs}",
+                            f"[{ts}] Batt: {stats['voltage']:5.2f}V{rails} | Servos: {pwr} | "
+                            f"{stats['state']:9s} ({stats['mode']:6s}) | H:{stats['body_lift']:2d}mm | {legs}{alert}",
                             flush=True,
                         )
                 time.sleep(args.interval)

@@ -389,6 +389,13 @@ void Communication::HandleOrder(byte inData[], OrderSource orderSource)
     outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg4.pointNow.z + 64, 0, 127);
     outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg5.pointNow.z + 64, 0, 127);
     outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg6.pointNow.z + 64, 0, 127);
+    int u3Int = constrain((int)(robotAction.robot.power.railLeftVoltage * 100), 0, 16383);
+    int u4Int = constrain((int)(robotAction.robot.power.railRightVoltage * 100), 0, 16383);
+    outData[outDataCounter++] = u3Int / 128;
+    outData[outDataCounter++] = u3Int % 128;
+    outData[outDataCounter++] = u4Int / 128;
+    outData[outDataCounter++] = u4Int % 128;
+    outData[outDataCounter++] = robotAction.robot.power.railFault & 0x03;
   }
   else if (inData[1] == Orders::requestChangeIO)
   {

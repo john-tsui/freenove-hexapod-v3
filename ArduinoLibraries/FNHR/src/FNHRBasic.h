@@ -65,14 +65,22 @@ public:
   bool powerGroupAutoSwitch;
 
   volatile float voltage;
+  volatile float railLeftVoltage;
+  volatile float railRightVoltage;
+  volatile byte railFault;
   volatile bool powerGroupState;
 
   void Update();
 
 private:
   const int samplingPin = A7;
+  const int railLeftPin = A12;
+  const int railRightPin = A11;
   float adcReference;
   float samplingProportion;
+  unsigned int railLeftSagTicks = 0;
+  unsigned int railRightSagTicks = 0;
+  bool railSampleInit = false;
   static const int samplingSize = 25;
   float samplingData[samplingSize];
   int samplingDataCounter = 0;

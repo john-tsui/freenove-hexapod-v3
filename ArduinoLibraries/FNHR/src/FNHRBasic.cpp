@@ -25,6 +25,12 @@ void Power::Set(float adcReference, float samplingProportion, bool powerGroupAut
   for (int i = 0; i < samplingPeakSize; i++)
     samplingPeakData[i] = 0;
   powerGroupState = false;
+  railLeftVoltage = 0;
+  railRightVoltage = 0;
+  railFault = 0;
+  railLeftSagTicks = 0;
+  railRightSagTicks = 0;
+  railSampleInit = false;
 
   pinMode(powerGroup1Pin, OUTPUT);
   pinMode(powerGroup2Pin, OUTPUT);
@@ -108,6 +114,51 @@ void Power::Sampling()
   averagePeakVoltage /= samplingPeakSize;
 
   this->voltage = averagePeakVoltage;
+
+  float vLeft = analogRead(railLeftPin) * adcReference / 1023 / samplingProportion;
+  float vRight = analogRead(railRightPin) * adcReference / 1023 / samplingProportion;
+  if (!railSampleInit)
+  {
+    railLeftVoltage = vLeft;
+    railRightVoltage = vRight;
+    railSampleInit = true;
+  }
+  else
+  {
+    railLeftVoltage = railLeftVoltage * 0.85 + vLeft * 0.15;
+    railRightVoltage = railRightVoltage * 0.85 + vRight * 0.15;
+  }
+
+  if (powerGroupAutoSwitch && powerGroupState && powerGroup1State && powerGroup2State)
+  {
+    if (railLeftVoltage < 4.55)
+    {
+      if (railLeftSagTicks < 1000) railLeftSagTicks++;
+      if (railLeftSagTicks >= 75) railFault |= 1;
+    }
+    else if (railLeftVoltage > 4.75)
+    {
+      railLeftSagTicks = 0;
+      railFault &= ~1;
+    }
+
+    if (railRightVoltage < 4.55)
+    {
+      if (railRightSagTicks < 1000) railRightSagTicks++;
+      if (railRightSagTicks >= 75) railFault |= 2;
+    }
+    else if (railRightVoltage > 4.75)
+    {
+      railRightSagTicks = 0;
+      railFault &= ~2;
+    }
+  }
+  else
+  {
+    railLeftSagTicks = 0;
+    railRightSagTicks = 0;
+    railFault = 0;
+  }
 }
 
 void Power::SetPowerGroupState(int group, bool state)
