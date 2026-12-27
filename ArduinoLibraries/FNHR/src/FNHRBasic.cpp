@@ -783,6 +783,7 @@ void RobotAction::ResetAndSleep()
   {
     CenterLegs();
   }
+  bodyLift = defaultBodyLift;
   robot.BootState();
   mode = Mode::Sleep;
   legsState = LegsState::CrawlState;
@@ -970,6 +971,12 @@ void RobotAction::Crawl(float x, float y, float angle)
 
   RobotLegsPoints points1;
   robot.GetPointsNow(points1);
+  points1.leg1.z = -bodyLift;
+  points1.leg2.z = -bodyLift;
+  points1.leg3.z = -bodyLift;
+  points1.leg4.z = -bodyLift;
+  points1.leg5.z = -bodyLift;
+  points1.leg6.z = -bodyLift;
 
   RobotLegsPoints points2 = points1;
   GetCrawlPoints(points2, Point(-x / 2, -y / 2, 0));
@@ -1001,14 +1008,14 @@ void RobotAction::Crawl(float x, float y, float angle)
       points3.leg3 = points5.leg3;
       points2.leg5 = points4.leg5;
       points3.leg5 = points5.leg5;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg1.z = points1.leg1.z;
-          points3.leg3.z = points1.leg3.z;
-          points3.leg5.z = points1.leg5.z;
+          points3.leg1.z = -bodyLift;
+          points3.leg3.z = -bodyLift;
+          points3.leg5.z = -bodyLift;
         }
         LegsMoveTo(points2, 1, legLiftSpeed);
         LegsMoveTo(points3, 1, legLiftSpeed);
@@ -1021,14 +1028,14 @@ void RobotAction::Crawl(float x, float y, float angle)
       points3.leg4 = points5.leg4;
       points2.leg6 = points4.leg6;
       points3.leg6 = points5.leg6;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg2.z = points1.leg2.z;
-          points3.leg4.z = points1.leg4.z;
-          points3.leg6.z = points1.leg6.z;
+          points3.leg2.z = -bodyLift;
+          points3.leg4.z = -bodyLift;
+          points3.leg6.z = -bodyLift;
         }
         LegsMoveTo(points2, 2, legLiftSpeed);
         LegsMoveTo(points3, 2, legLiftSpeed);
@@ -1458,12 +1465,18 @@ void RobotAction::CenterLegs()
     lift.leg5.x = (current.leg5.x + target.leg5.x) / 2;
     lift.leg5.y = (current.leg5.y + target.leg5.y) / 2;
     lift.leg5.z = -bodyLift + legLift;
-    LegsMoveTo(lift, 1, legLiftSpeed);
-
     current.leg1 = target.leg1;
     current.leg3 = target.leg3;
     current.leg5 = target.leg5;
-    LegsMoveTo(current, 1, legLiftSpeed);
+    if (robot.CheckPoints(lift) && robot.CheckPoints(current))
+    {
+      LegsMoveTo(lift, 1, legLiftSpeed);
+      LegsMoveTo(current, 1, legLiftSpeed);
+    }
+    else
+    {
+      LegsMoveTo(current, 1, legLiftSpeed);
+    }
   }
 
   if (Point::GetDistance(current.leg2, target.leg2) > threshold ||
@@ -1480,19 +1493,26 @@ void RobotAction::CenterLegs()
     lift.leg6.x = (current.leg6.x + target.leg6.x) / 2;
     lift.leg6.y = (current.leg6.y + target.leg6.y) / 2;
     lift.leg6.z = -bodyLift + legLift;
-    LegsMoveTo(lift, 2, legLiftSpeed);
 
     current.leg2 = target.leg2;
     current.leg4 = target.leg4;
     current.leg6 = target.leg6;
-    LegsMoveTo(current, 2, legLiftSpeed);
+    if (robot.CheckPoints(lift) && robot.CheckPoints(current))
+    {
+      LegsMoveTo(lift, 2, legLiftSpeed);
+      LegsMoveTo(current, 2, legLiftSpeed);
+    }
+    else
+    {
+      LegsMoveTo(current, 2, legLiftSpeed);
+    }
   }
 }
 
 RobotLegsPoints RobotAction::GetWalkBasePoints(float xCmd)
 {
-  const float baseRadialExt = 18.0;
-  const float crabStrafeExt = 16.0;
+  const float baseRadialExt = 14.0;
+  const float crabStrafeExt = 14.0;
 
   RobotLegsPoints pts = robot.bootPoints;
   Point* legs[6] = { &pts.leg1, &pts.leg2, &pts.leg3, &pts.leg4, &pts.leg5, &pts.leg6 };

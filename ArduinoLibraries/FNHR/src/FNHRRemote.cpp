@@ -19,6 +19,7 @@ void FNHRRemote::Start()
   StartPins();
   StartRF24();
   lastChangeBodyHeightValue = analogRead(pot2Pin);
+  lastS2Value = digitalRead(s2Pin);
 //  Serial.begin(115200); // For debugging.
 }
 
@@ -59,7 +60,6 @@ void FNHRRemote::Update()
   bool s2Value = digitalRead(s2Pin);
   bool s3Value = digitalRead(s3Pin);
 
-  bool doubleClickTriggered = false;
   bool singleClickTriggered = false;
   unsigned long nowMs = millis();
 
@@ -68,7 +68,7 @@ void FNHRRemote::Update()
     if (pendingSingleClick && (nowMs - lastClickMillis <= doubleClickWindowMs))
     {
       pendingSingleClick = false;
-      doubleClickTriggered = true;
+      resetHoldUntilMillis = nowMs + resetHoldDurationMs;
     }
     else
     {
@@ -86,7 +86,7 @@ void FNHRRemote::Update()
 
   rf24OutData[rf24OutDataCounter++] = Orders::transStart;
 
-  if (doubleClickTriggered)
+  if ((long)(resetHoldUntilMillis - nowMs) > 0)
   {
     wasCrawling = false;
     rf24OutData[rf24OutDataCounter++] = Orders::requestBootState;
@@ -95,7 +95,15 @@ void FNHRRemote::Update()
   {
     int joystickLength = sqrt(pow(joystickXValue - 512, 2) + pow(joystickYValue - 512, 2));
 
-    if (joystickLength > joystickIgnoredLength)
+    if (s2Value != lastS2Value)
+    {
+      wasCrawling = false;
+      rf24OutData[rf24OutDataCounter++] = Orders::requestCrawl;
+      rf24OutData[rf24OutDataCounter++] = 64;
+      rf24OutData[rf24OutDataCounter++] = 64;
+      rf24OutData[rf24OutDataCounter++] = 64;
+    }
+    else if (joystickLength > joystickIgnoredLength)
     {
       wasCrawling = true;
       rf24OutData[rf24OutDataCounter++] = Orders::requestCrawl;
@@ -184,6 +192,7 @@ void FNHRRemote::Update()
     rf24OutData[rf24OutDataCounter++] = Orders::requestEcho;
 
   lastJoystickZValue = joystickZValue;
+  lastS2Value = s2Value;
 
   rf24OutData[rf24OutDataCounter++] = Orders::transEnd;
 
