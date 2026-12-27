@@ -777,6 +777,19 @@ void RobotAction::SwitchMode()
     ActiveMode();
 }
 
+void RobotAction::ResetAndSleep()
+{
+  if (robot.state == Robot::State::Action && mode == Mode::Active)
+  {
+    CenterLegs();
+  }
+  robot.BootState();
+  mode = Mode::Sleep;
+  legsState = LegsState::CrawlState;
+  legMoveIndex = 1;
+  lastChangeLegsStatePoints = initialPoints;
+}
+
 void RobotAction::CrawlForward()
 {
   Crawl(0, crawlLength, 0);

@@ -279,6 +279,7 @@ public:
   void ActiveMode();
   void SleepMode();
   void SwitchMode();
+  void ResetAndSleep();
 
   void CrawlForward();
   void CrawlBackward();

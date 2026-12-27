@@ -59,11 +59,39 @@ void FNHRRemote::Update()
   bool s2Value = digitalRead(s2Pin);
   bool s3Value = digitalRead(s3Pin);
 
+  bool doubleClickTriggered = false;
+  bool singleClickTriggered = false;
+  unsigned long nowMs = millis();
+
+  if (!joystickZValue && lastJoystickZValue)
+  {
+    if (pendingSingleClick && (nowMs - lastClickMillis <= doubleClickWindowMs))
+    {
+      pendingSingleClick = false;
+      doubleClickTriggered = true;
+    }
+    else
+    {
+      pendingSingleClick = true;
+      lastClickMillis = nowMs;
+    }
+  }
+  else if (pendingSingleClick && (nowMs - lastClickMillis > doubleClickWindowMs))
+  {
+    pendingSingleClick = false;
+    singleClickTriggered = true;
+  }
+
   rf24OutDataCounter = 0;
 
   rf24OutData[rf24OutDataCounter++] = Orders::transStart;
 
-  if (!s1Value)
+  if (doubleClickTriggered)
+  {
+    wasCrawling = false;
+    rf24OutData[rf24OutDataCounter++] = Orders::requestBootState;
+  }
+  else if (!s1Value)
   {
     int joystickLength = sqrt(pow(joystickXValue - 512, 2) + pow(joystickYValue - 512, 2));
 
@@ -92,7 +120,7 @@ void FNHRRemote::Update()
       rf24OutData[rf24OutDataCounter++] = 64;
       rf24OutData[rf24OutDataCounter++] = 64;
     }
-    else if (!joystickZValue && lastJoystickZValue)
+    else if (singleClickTriggered)
       rf24OutData[rf24OutDataCounter++] = Orders::requestSwitchMode;
     else
     {

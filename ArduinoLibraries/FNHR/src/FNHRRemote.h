@@ -92,6 +92,9 @@ private:
   void StartRF24();
 
   bool lastJoystickZValue = true;
+  bool pendingSingleClick = false;
+  unsigned long lastClickMillis = 0;
+  const unsigned int doubleClickWindowMs = 400;
   bool wasCrawling = false;
   int lastChangeBodyHeightValue = 0;
   int lastMoveBodyJoystickXValue = 512;

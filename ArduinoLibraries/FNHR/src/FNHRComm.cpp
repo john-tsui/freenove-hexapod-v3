@@ -500,7 +500,7 @@ void Communication::UpdateBlockedOrder()
   else if (blockedOrder == Orders::requestBootState)
   {
     SaveRobotBootState(Robot::State::Boot);
-    robotAction.robot.BootState();
+    robotAction.ResetAndSleep();
   }
   else if (blockedOrder == Orders::requestCalibrateVerify)
   {
