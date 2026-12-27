@@ -313,3 +313,35 @@ test("Obstacles & steps: presets, terrain elevation, pitch climb, and clip detec
   sim.clearObstacles();
   assert.equal(sim.obstacles.length, 0);
 });
+
+test("Solid collision resolution prevents legs and chassis from passing through obstacles", () => {
+  const sim = new HexapodSimulator();
+  sim.enqueueCommand("activeMode");
+  sim.runUntilIdle();
+
+  // 1. Verify bodyToWorld <-> worldToBody exact round-trip under full 3D pose
+  sim.world = { x: 42, y: -17, z: 31, yaw: 0.45, pitch: 0.14, roll: -0.11 };
+  const sample = new Point(-88, 92, -24);
+  const rt = sim.worldToBody(sim.bodyToWorld(sample));
+  assert.ok(Math.abs(rt.x - sample.x) < 1e-4 && Math.abs(rt.y - sample.y) < 1e-4 && Math.abs(rt.z - sample.z) < 1e-4);
+
+  // 2. Place a tall 60 mm solid wall directly ahead of front legs (y = 115..250) and walk into it
+  sim.resetWorldPose();
+  const wall = { id: "wall", label: "Tall Wall", xMin: -250, xMax: 250, yMin: 115, yMax: 250, height: 60 };
+  sim.setObstacles([wall]);
+
+  for (let step = 0; step < 6; step++) {
+    sim.enqueueCommand("crawlForward");
+    while (sim.isBusy) {
+      sim.stepTick();
+      // Every foot must stay outside the interior of the solid 60 mm wall
+      for (let i = 0; i < 6; i++) {
+        const wp = sim.bodyToWorld(sim.robot.legs[i].pointNow);
+        const insideXY = wp.x > wall.xMin + 1 && wp.x < wall.xMax - 1 && wp.y > wall.yMin + 1 && wp.y < wall.yMax - 1;
+        assert.ok(!(insideXY && wp.z < wall.height - 2), `Leg ${i + 1} penetrated wall at (${wp.x.toFixed(1)}, ${wp.y.toFixed(1)}, ${wp.z.toFixed(1)})`);
+      }
+    }
+  }
+  // Chassis must not have walked through the wall
+  assert.ok(sim.world.y < wall.yMin, `Chassis passed through wall: world.y=${sim.world.y}`);
+});

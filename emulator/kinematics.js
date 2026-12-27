@@ -540,6 +540,7 @@ export class HexapodSimulator {
       roll: 0,  // radians
     };
     this._prevFootBody = this.robot.legs.map((l) => l.pointNow.clone());
+    this._prevFootWorld = this._prevFootBody.map((p) => p.clone());
     this._prevGrounded = this._computeGroundedFlags();
     this.trails = Array.from({ length: 6 }, () => []);
     this.maxTrailLength = 120;
@@ -564,6 +565,7 @@ export class HexapodSimulator {
     this.world = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0 };
     this.trails = Array.from({ length: 6 }, () => []);
     this._prevFootBody = this.robot.legs.map((l) => l.pointNow.clone());
+    this._prevFootWorld = this._prevFootBody.map((p) => p.clone());
     this._prevGrounded = this._computeGroundedFlags();
     this.obstacleStats.totalClips = 0;
     this._prevClippedLegs = [false, false, false, false, false, false];
@@ -1529,6 +1531,7 @@ export class HexapodSimulator {
   _updateWorldPose(isInit) {
     const currBody = this.robot.legs.map((l) => l.pointNow.clone());
     const currGrounded = this._computeGroundedFlags();
+    const prevWorld = { ...this.world };
 
     if (!isInit) {
       // Find feet grounded on both previous and current tick
@@ -1661,26 +1664,13 @@ export class HexapodSimulator {
       this.world.pitch = 0;
     }
 
-    // Evaluate foot & belly obstacle clearance against 3D obstacle boxes
+    // Solid obstacle collision resolution: prevent chassis & legs from passing through boxes
     const clippedLegs = [false, false, false, false, false, false];
     const clippedIdSet = new Set();
     let bellyClipped = false;
+
     if (this.obstacles.length > 0) {
-      for (let i = 0; i < 6; i++) {
-        const wp = this.bodyToWorld(currBody[i]);
-        for (const obs of this.obstacles) {
-          if (wp.x >= obs.xMin && wp.x <= obs.xMax && wp.y >= obs.yMin && wp.y <= obs.yMax) {
-            if (wp.z < obs.height - 2.5) {
-              clippedLegs[i] = true;
-              clippedIdSet.add(obs.id);
-            }
-          }
-        }
-        if (clippedLegs[i] && !this._prevClippedLegs[i]) {
-          this.obstacleStats.totalClips++;
-        }
-      }
-      // Check 5 points on the bottom acrylic plate (z = 0 in body frame)
+      // 1. Check bottom acrylic plate (z = 0 in body frame) — block horizontal body advance on hit
       const bellySamples = [
         new Point(0, 0, 0),
         new Point(-35, 50, 0),
@@ -1688,18 +1678,70 @@ export class HexapodSimulator {
         new Point(-35, -50, 0),
         new Point(35, -50, 0),
       ];
-      for (const bp of bellySamples) {
-        const wp = this.bodyToWorld(bp);
-        for (const obs of this.obstacles) {
-          if (wp.x >= obs.xMin && wp.x <= obs.xMax && wp.y >= obs.yMin && wp.y <= obs.yMax) {
-            if (wp.z < obs.height - 1.5) {
-              bellyClipped = true;
-              clippedIdSet.add(obs.id);
+      const checkBellyHit = () => {
+        const hitIds = [];
+        for (const bp of bellySamples) {
+          const wp = this.bodyToWorld(bp);
+          for (const obs of this.obstacles) {
+            if (wp.x >= obs.xMin - 2 && wp.x <= obs.xMax + 2 && wp.y >= obs.yMin - 2 && wp.y <= obs.yMax + 2) {
+              if (wp.z < obs.height - 1.5) {
+                hitIds.push(obs.id);
+              }
             }
+          }
+        }
+        return hitIds;
+      };
+
+      const bellyHits = checkBellyHit();
+      if (bellyHits.length > 0) {
+        bellyClipped = true;
+        for (const id of bellyHits) clippedIdSet.add(id);
+        if (!isInit) {
+          // Revert horizontal translation so chassis cannot walk through a solid wall/block
+          this.world.x = prevWorld.x;
+          this.world.y = prevWorld.y;
+          this.world.yaw = prevWorld.yaw;
+        }
+      }
+
+      // 2. Resolve foot & lower-tibia link penetration against solid obstacle boxes
+      const footRadius = 4.0;
+      for (let i = 0; i < 6; i++) {
+        const leg = this.robot.legs[i];
+        const prevWp = this._prevFootWorld[i] || this.bodyToWorld(this._prevFootBody[i]);
+        const joints = leg.getJointPositions();
+        const wpFoot = this.bodyToWorld(currBody[i]);
+        const wpKnee = this.bodyToWorld(joints.p2);
+
+        const res = this._resolveLegSegmentAgainstObstacles(wpKnee, wpFoot, prevWp, footRadius);
+        if (res.hit) {
+          for (const id of res.obsIds) clippedIdSet.add(id);
+          if (!res.topOnly) {
+            clippedLegs[i] = true;
+            if (!this._prevClippedLegs[i]) {
+              this.obstacleStats.totalClips++;
+            }
+          }
+          // Project resolved world foot position back into body frame and enforce via IK
+          const resolvedBody = this.worldToBody(res.resolvedFoot);
+          if (leg.checkPoint(resolvedBody)) {
+            leg.moveToDirectly(resolvedBody);
+            currBody[i] = leg.pointNow.clone();
+            if (!res.topOnly && leg.isBusy) {
+              leg.pointGoal = leg.pointNow.clone();
+              leg.isBusy = false;
+            }
+          } else if (!isInit && leg.checkPoint(this._prevFootBody[i])) {
+            leg.moveToDirectly(this._prevFootBody[i]);
+            currBody[i] = leg.pointNow.clone();
+            leg.pointGoal = leg.pointNow.clone();
+            leg.isBusy = false;
           }
         }
       }
     }
+
     this._prevClippedLegs = clippedLegs;
     this.obstacleStats.clippedLegs = clippedLegs;
     this.obstacleStats.clippedIds = [...clippedIdSet];
@@ -1707,7 +1749,97 @@ export class HexapodSimulator {
     this.obstacleStats.maxTerrainZ = maxTerrain;
 
     this._prevFootBody = currBody;
+    this._prevFootWorld = currBody.map((p) => this.bodyToWorld(p));
     this._prevGrounded = currGrounded;
+  }
+
+  /**
+   * Resolves a leg's foot + lower-tibia segment (wpKnee -> wpFoot) against all solid AABB obstacles.
+   * Pushes penetrating points out to the nearest solid face (top if landing from above, else side wall).
+   */
+  _resolveLegSegmentAgainstObstacles(wpKnee, wpFoot, prevWp, radius) {
+    const resolved = new Point(wpFoot.x, wpFoot.y, wpFoot.z);
+    const obsIds = new Set();
+    let hit = false;
+    let sideHit = false;
+
+    // Sample points along lower tibia (knee -> foot) including the foot tip (t = 1.0)
+    const sampleTs = [1.0, 0.75, 0.5];
+    for (let pass = 0; pass < 2; pass++) {
+      for (const obs of this.obstacles) {
+        const xMin = obs.xMin - radius;
+        const xMax = obs.xMax + radius;
+        const yMin = obs.yMin - radius;
+        const yMax = obs.yMax + radius;
+        const zTop = obs.height;
+
+        for (const t of sampleTs) {
+          const sx = wpKnee.x + (resolved.x - wpKnee.x) * t;
+          const sy = wpKnee.y + (resolved.y - wpKnee.y) * t;
+          const sz = wpKnee.z + (resolved.z - wpKnee.z) * t;
+
+          if (sx > xMin && sx < xMax && sy > yMin && sy < yMax && sz < zTop - 0.5) {
+            hit = true;
+            obsIds.add(obs.id);
+
+            const dTop = zTop - sz;
+            const dXMin = sx - xMin;
+            const dXMax = xMax - sx;
+            const dYMin = sy - yMin;
+            const dYMax = yMax - sy;
+            const minSide = Math.min(dXMin, dXMax, dYMin, dYMax);
+
+            // Land on top if approaching from above or barely grazing top edge
+            const fromAbove = prevWp && prevWp.z >= zTop - 3.5;
+            if (fromAbove || (dTop <= 4.0 && dTop <= minSide)) {
+              resolved.z += dTop / t;
+            } else {
+              sideHit = true;
+              if (minSide === dXMin) resolved.x -= dXMin / t;
+              else if (minSide === dXMax) resolved.x += dXMax / t;
+              else if (minSide === dYMin) resolved.y -= dYMin / t;
+              else resolved.y += dYMax / t;
+            }
+          }
+        }
+      }
+    }
+
+    return {
+      hit,
+      topOnly: hit && !sideHit,
+      obsIds: [...obsIds],
+      resolvedFoot: resolved,
+    };
+  }
+
+  /**
+   * Inverse of bodyToWorld(p): transforms a world-frame point (mm) into body frame (mm).
+   */
+  worldToBody(wp) {
+    const dx = wp.x - this.world.x;
+    const dy = wp.y - this.world.y;
+    const dz = wp.z - this.world.z;
+
+    const cy = Math.cos(-this.world.yaw);
+    const sy = Math.sin(-this.world.yaw);
+    const x1 = dx * cy - dy * sy;
+    const y1 = dx * sy + dy * cy;
+    const z1 = dz;
+
+    const cp = Math.cos(-this.world.pitch);
+    const sp = Math.sin(-this.world.pitch);
+    const x2 = x1;
+    const y2 = y1 * cp - z1 * sp;
+    const z2 = y1 * sp + z1 * cp;
+
+    const cr = Math.cos(-this.world.roll);
+    const sr = Math.sin(-this.world.roll);
+    return new Point(
+      x2 * cr + z2 * sr,
+      y2,
+      -x2 * sr + z2 * cr
+    );
   }
 
   /**
