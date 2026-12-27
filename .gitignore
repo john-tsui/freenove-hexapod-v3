@@ -1,0 +1,17 @@
+# Build outputs
+build/
+*.hex
+*.elf
+*.bin
+*.eep
+*.o
+*.d
+
+# IDE / OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*~
