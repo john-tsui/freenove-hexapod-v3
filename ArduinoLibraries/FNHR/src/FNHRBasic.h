@@ -303,6 +303,9 @@ public:
 
   void LegMoveToRelativelyDirectly(int leg, Point point);
 
+  bool IsActiveMode() const { return mode == Mode::Active; }
+  float GetBodyLift() const { return bodyLift; }
+
   Robot robot;
 
 private:

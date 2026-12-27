@@ -11,6 +11,11 @@
 #if defined(ARDUINO_AVR_MEGA2560)
 
 #include "FNHRComm.h"
+#if defined(__has_include)
+  #if __has_include("wifi_secrets.h")
+    #include "wifi_secrets.h"
+  #endif
+#endif
 
 Communication* communication = NULL;
 
@@ -297,8 +302,16 @@ void Communication::StartESP8266()
   SendCommandESP8266("AT+RST");       // Request reset. Return OK first, then return information and ready/invalid.
   if (!ReceiveCommandESP8266("OK", 20, 750)) return;  // After 3ms return OK; then after 292ms return ready, 555ms if return invalid.
 
+#if defined(WIFI_STATION_SSID) && defined(WIFI_STATION_PWD)
+  SendCommandESP8266("AT+CWMODE_CUR=3");  // Station + SoftAP mode.
+  if (!ReceiveCommandESP8266("OK")) return;
+
+  SendCommandESP8266("AT+CWJAP_CUR=\"" + String(WIFI_STATION_SSID) + "\",\"" + String(WIFI_STATION_PWD) + "\"");
+  ReceiveCommandESP8266("OK", 8000);      // Join home Wi-Fi (continue to SoftAP fallback if unreachable).
+#else
   SendCommandESP8266("AT+CWMODE_CUR=2");  // Set to SoftAP mode. To creat an AP.
   if (!ReceiveCommandESP8266("OK")) return;
+#endif
 
   SendCommandESP8266("AT+CIPMUX=1");  // Set multi connection mode.
   if (!ReceiveCommandESP8266("OK")) return;
@@ -358,6 +371,24 @@ void Communication::HandleOrder(byte inData[], OrderSource orderSource)
     outData[outDataCounter++] = Orders::supplyVoltage;
     outData[outDataCounter++] = (int)(supplyVoltage * 100) / 128;
     outData[outDataCounter++] = (int)(supplyVoltage * 100) % 128;
+  }
+  else if (inData[1] == Orders::requestTelemetry)
+  {
+    float supplyVoltage = GetSupplyVoltage();
+    int vInt = constrain((int)(supplyVoltage * 100), 0, 16383);
+    outData[outDataCounter++] = Orders::telemetry;
+    outData[outDataCounter++] = vInt / 128;
+    outData[outDataCounter++] = vInt % 128;
+    outData[outDataCounter++] = robotAction.robot.power.powerGroupState ? 1 : 0;
+    outData[outDataCounter++] = (byte)robotAction.robot.state;
+    outData[outDataCounter++] = robotAction.IsActiveMode() ? 1 : 0;
+    outData[outDataCounter++] = (byte)constrain((int)robotAction.GetBodyLift(), 0, 127);
+    outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg1.pointNow.z + 64, 0, 127);
+    outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg2.pointNow.z + 64, 0, 127);
+    outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg3.pointNow.z + 64, 0, 127);
+    outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg4.pointNow.z + 64, 0, 127);
+    outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg5.pointNow.z + 64, 0, 127);
+    outData[outDataCounter++] = (byte)constrain((int)robotAction.robot.leg6.pointNow.z + 64, 0, 127);
   }
   else if (inData[1] == Orders::requestChangeIO)
   {

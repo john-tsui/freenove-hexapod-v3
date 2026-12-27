@@ -7,6 +7,10 @@ build/
 *.o
 *.d
 
+# Local Wi-Fi credentials (never commit)
+wifi_secrets.h
+**/wifi_secrets.h
+
 # IDE / OS files
 .vscode/
 .idea/

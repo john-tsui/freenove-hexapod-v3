@@ -44,6 +44,10 @@ public:
   static const byte requestSupplyVoltage = 10;      // [order]
   // Respond supply voltage
   static const byte supplyVoltage = 11;             // [order] [voltage * 100 / 128] [voltage * 100 % 128]
+  // Request live telemetry
+  static const byte requestTelemetry = 12;          // [order]
+  // Respond live telemetry: [order] [vHi] [vLo] [powerOn] [robotState] [activeMode] [bodyLift] [leg1Z+64..leg6Z+64]
+  static const byte telemetry = 13;                 // [order] [12 data bytes]
   // Request change I/O port state
   static const byte requestChangeIO = 20;           // [order] [IOindex] [1/0]
 
