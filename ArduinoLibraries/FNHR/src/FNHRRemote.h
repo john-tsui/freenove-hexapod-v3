@@ -93,6 +93,8 @@ private:
 
   bool lastJoystickZValue = true;
   bool lastS2Value = true;
+  bool lastS3Value = true;
+  byte gaitSyncBurst = 0;
   bool pendingSingleClick = false;
   unsigned long lastClickMillis = 0;
   unsigned long resetHoldUntilMillis = 0;

@@ -50,6 +50,8 @@ public:
   static const byte telemetry = 13;                 // [order] [12 data bytes]
   // Request change I/O port state
   static const byte requestChangeIO = 20;           // [order] [IOindex] [1/0]
+  // Request action group (gait): 1=Tripod (2-step), 2=Ripple (4-step), 3=Wave (6-step)
+  static const byte requestActionGroup = 22;        // [order] [group]
 
   // Installation
   static const byte requestMoveLeg = 30;            // [order] [leg] [64 + dx] [64 + dy] [64 + dz]

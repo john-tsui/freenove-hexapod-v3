@@ -1167,12 +1167,12 @@ void RobotAction::Crawl(float x, float y, float angle)
     case 1:
       points2.leg1 = points4.leg1;
       points3.leg1 = points5.leg1;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg1.z = points1.leg1.z;
+          points3.leg1.z = -bodyLift;
         }
         LegsMoveTo(points2, 1, legLiftSpeed);
         LegsMoveTo(points3, 1, legLiftSpeed);
@@ -1181,12 +1181,12 @@ void RobotAction::Crawl(float x, float y, float angle)
     case 2:
       points2.leg5 = points4.leg5;
       points3.leg5 = points5.leg5;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg5.z = points1.leg5.z;
+          points3.leg5.z = -bodyLift;
         }
         LegsMoveTo(points2, 5, legLiftSpeed);
         LegsMoveTo(points3, 5, legLiftSpeed);
@@ -1195,12 +1195,12 @@ void RobotAction::Crawl(float x, float y, float angle)
     case 3:
       points2.leg3 = points4.leg3;
       points3.leg3 = points5.leg3;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg3.z = points1.leg3.z;
+          points3.leg3.z = -bodyLift;
         }
         LegsMoveTo(points2, 3, legLiftSpeed);
         LegsMoveTo(points3, 3, legLiftSpeed);
@@ -1209,12 +1209,12 @@ void RobotAction::Crawl(float x, float y, float angle)
     case 4:
       points2.leg4 = points4.leg4;
       points3.leg4 = points5.leg4;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg4.z = points1.leg4.z;
+          points3.leg4.z = -bodyLift;
         }
         LegsMoveTo(points2, 4, legLiftSpeed);
         LegsMoveTo(points3, 4, legLiftSpeed);
@@ -1223,12 +1223,12 @@ void RobotAction::Crawl(float x, float y, float angle)
     case 5:
       points2.leg2 = points4.leg2;
       points3.leg2 = points5.leg2;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg2.z = points1.leg2.z;
+          points3.leg2.z = -bodyLift;
         }
         LegsMoveTo(points2, 2, legLiftSpeed);
         LegsMoveTo(points3, 2, legLiftSpeed);
@@ -1237,12 +1237,12 @@ void RobotAction::Crawl(float x, float y, float angle)
     case 6:
       points2.leg6 = points4.leg6;
       points3.leg6 = points5.leg6;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg6.z = points1.leg6.z;
+          points3.leg6.z = -bodyLift;
         }
         LegsMoveTo(points2, 6, legLiftSpeed);
         LegsMoveTo(points3, 6, legLiftSpeed);

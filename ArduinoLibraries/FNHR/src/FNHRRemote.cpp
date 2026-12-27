@@ -20,6 +20,8 @@ void FNHRRemote::Start()
   StartRF24();
   lastChangeBodyHeightValue = analogRead(pot2Pin);
   lastS2Value = digitalRead(s2Pin);
+  lastS3Value = digitalRead(s3Pin);
+  gaitSyncBurst = 10;
 //  Serial.begin(115200); // For debugging.
 }
 
@@ -95,7 +97,16 @@ void FNHRRemote::Update()
   {
     int joystickLength = sqrt(pow(joystickXValue - 512, 2) + pow(joystickYValue - 512, 2));
 
-    if (s2Value != lastS2Value)
+    if (s3Value != lastS3Value)
+      gaitSyncBurst = 10;
+
+    if (gaitSyncBurst > 0)
+    {
+      gaitSyncBurst--;
+      rf24OutData[rf24OutDataCounter++] = Orders::requestActionGroup;
+      rf24OutData[rf24OutDataCounter++] = (!s3Value) ? 3 : 1; // S3 ON = Wave gait (3), S3 OFF = Tripod gait (1)
+    }
+    else if (s2Value != lastS2Value)
     {
       wasCrawling = false;
       rf24OutData[rf24OutDataCounter++] = Orders::requestCrawl;
@@ -193,6 +204,7 @@ void FNHRRemote::Update()
 
   lastJoystickZValue = joystickZValue;
   lastS2Value = s2Value;
+  lastS3Value = s3Value;
 
   rf24OutData[rf24OutDataCounter++] = Orders::transEnd;
 

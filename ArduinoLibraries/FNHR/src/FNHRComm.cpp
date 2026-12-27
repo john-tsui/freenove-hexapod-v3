@@ -403,6 +403,11 @@ void Communication::HandleOrder(byte inData[], OrderSource orderSource)
       digitalWrite(pins[inData[2]], inData[3]);
     outData[outDataCounter++] = Orders::orderDone;
   }
+  else if (inData[1] == Orders::requestActionGroup)
+  {
+    robotAction.SetActionGroup(inData[2]);
+    outData[outDataCounter++] = Orders::orderDone;
+  }
   else if (inData[1] == Orders::requestMoveLeg)
   {
     robotAction.LegMoveToRelativelyDirectly(inData[2], Point(inData[3] - 64, inData[4] - 64, inData[5] - 64));
