@@ -345,3 +345,33 @@ test("Solid collision resolution prevents legs and chassis from passing through 
   // Chassis must not have walked through the wall
   assert.ok(sim.world.y < wall.yMin, `Chassis passed through wall: world.y=${sim.world.y}`);
 });
+
+test("10cm (100mm) rear-back step climb with virtual IMU, ToF, and foot-switch sensors", () => {
+  const sim = new HexapodSimulator();
+  sim.enqueueCommand("activeMode");
+  sim.runUntilIdle();
+
+  // Place a 100 mm (10 cm) step 150 mm ahead
+  sim.applyObstaclePreset("step", { height: 100, distance: 150 });
+  const before = sim.getSnapshot();
+  assert.equal(before.sensors.tofStepHeightMm, 100);
+  assert.ok(before.sensors.tofDistanceMm !== null && before.sensors.tofDistanceMm > 0);
+
+  // Run full 5-phase 10 cm climb maneuver
+  sim.enqueueCommand("climbStep", { targetHeight: 100 });
+  let peakPitchDeg = 0;
+  let ticks = 0;
+  while (sim.isBusy && ticks < 2000) {
+    sim.stepTick();
+    ticks++;
+    const pDeg = sim.getVirtualSensors().imuPitchDeg;
+    if (pDeg > peakPitchDeg) peakPitchDeg = pDeg;
+  }
+
+  const after = sim.getSnapshot();
+  assert.ok(peakPitchDeg >= 30, `Expected rear-back nose pitch >= 30 deg, got ${peakPitchDeg.toFixed(1)}`);
+  assert.ok(after.world.z >= 120, `Expected robot standing on top of 100mm step (z >= 120mm), got ${after.world.z.toFixed(1)}`);
+  assert.ok(Math.abs(after.sensors.imuPitchDeg) < 2, `Expected robot leveled at pitch ~0 deg on top, got ${after.sensors.imuPitchDeg.toFixed(1)}`);
+  assert.ok(after.sensors.footSwitches.every(Boolean), "Expected all 6 virtual foot switches grounded on top of 10cm step");
+  assert.equal(after.climbPhase, "Climbed 100mm!");
+});

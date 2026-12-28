@@ -52,6 +52,8 @@ const elTelLift = document.getElementById("tel-lift");
 const elTelGrounded = document.getElementById("tel-grounded");
 const elTelXY = document.getElementById("tel-xy");
 const elTelYaw = document.getElementById("tel-yaw");
+const elTelImu = document.getElementById("tel-imu");
+const elTelTof = document.getElementById("tel-tof");
 const elLegTbody = document.getElementById("leg-tbody");
 
 // Build 6 leg telemetry rows
@@ -297,7 +299,19 @@ document.getElementById("btn-obs-place").addEventListener("click", () => {
 
 document.getElementById("btn-obs-clear").addEventListener("click", () => {
   activeObsPreset = "none";
+  sim.climbPhase = "Idle";
   applySelectedObstacle();
+});
+
+document.getElementById("btn-test-10cm").addEventListener("click", () => {
+  activeObsPreset = "step";
+  sliderObsH.value = "100";
+  valObsH.textContent = "100 mm";
+  sliderObsD.value = "150";
+  valObsD.textContent = "150 mm";
+  sim.resetWorldPose();
+  applySelectedObstacle();
+  sim.enqueueCommand("climbStep", { targetHeight: 100 });
 });
 
 // ---- Twist Body Controls ----
@@ -498,6 +512,16 @@ function updateTelemetryUI(snap) {
   elTelXY.textContent = `${Math.round(snap.world.x)}, ${Math.round(snap.world.y)} mm`;
   const yawDeg = (((snap.world.yaw * RAD2DEG) % 360) + 540) % 360 - 180;
   elTelYaw.textContent = `${Math.round(yawDeg)}°`;
+  if (snap.sensors) {
+    if (elTelImu) {
+      elTelImu.textContent = `${Math.round(snap.sensors.imuPitchDeg)}° / ${Math.round(snap.sensors.imuRollDeg)}°`;
+    }
+    if (elTelTof) {
+      elTelTof.textContent = snap.sensors.tofDistanceMm !== null
+        ? `${snap.sensors.tofDistanceMm}mm (H:${Math.round(snap.sensors.tofStepHeightMm)}mm)`
+        : "Clear";
+    }
+  }
 
   if (snap.warning) {
     elWarning.textContent = snap.warning;
@@ -507,7 +531,10 @@ function updateTelemetryUI(snap) {
   }
 
   if (elClearance) {
-    if (!snap.obstacles || snap.obstacles.length === 0) {
+    if (snap.climbPhase && snap.climbPhase !== "Idle") {
+      elClearance.textContent = snap.climbPhase;
+      elClearance.className = "clearance-bar clearance-ok";
+    } else if (!snap.obstacles || snap.obstacles.length === 0) {
       elClearance.textContent = "No Obstacles";
       elClearance.className = "clearance-bar clearance-ok";
     } else {

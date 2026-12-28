@@ -119,7 +119,7 @@
           </div>
           <label class="slider-row">
             <span>Obstacle Height <strong id="val-obs-h">25 mm</strong></span>
-            <input type="range" id="slider-obs-h" min="5" max="55" step="1" value="25" />
+            <input type="range" id="slider-obs-h" min="5" max="105" step="1" value="25" />
           </label>
           <label class="slider-row">
             <span>Distance Ahead <strong id="val-obs-d">160 mm</strong></span>
@@ -127,6 +127,7 @@
           </label>
           <div class="btn-row compact">
             <button class="btn primary" id="btn-obs-place">Place Ahead</button>
+            <button class="btn warn" id="btn-test-10cm">Test 10cm Climb</button>
             <button class="btn" id="btn-obs-clear">Clear</button>
           </div>
           <div class="clearance-bar clearance-ok" id="tel-clearance">No Obstacles</div>
@@ -200,6 +201,8 @@
           <div class="kv"><span>Grounded</span><strong id="tel-grounded">6 / 6</strong></div>
           <div class="kv"><span>World XY</span><strong id="tel-xy">0, 0 mm</strong></div>
           <div class="kv"><span>Heading</span><strong id="tel-yaw">0&deg;</strong></div>
+          <div class="kv"><span>IMU Pitch/Roll</span><strong id="tel-imu">0&deg; / 0&deg;</strong></div>
+          <div class="kv"><span>Front ToF</span><strong id="tel-tof">Clear</strong></div>
         </div>
         <table class="leg-table">
           <thead>
