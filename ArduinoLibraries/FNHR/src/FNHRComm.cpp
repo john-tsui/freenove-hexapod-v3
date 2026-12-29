@@ -38,6 +38,14 @@ void Communication::Start(bool commFunction)
   {
     SetRobotBootState(GetRobotBootState());
 
+    // In Boot (Sleep) state, cut U3/U4 servo rails BEFORE starting ESP8266 so
+    // servo inrush/holding current cannot brown out the 3.3V Wi-Fi rail on battery boot.
+    if (robotAction.robot.state == Robot::State::Boot)
+    {
+      robotAction.robot.SleepServos();
+      delay(400);
+    }
+
     StartPins();
     StartSerial();
     StartRF24();
@@ -269,7 +277,8 @@ bool Communication::ReceiveCommandESP8266(String flag, unsigned long timeOut, un
   unsigned long startMillis = millis();
   unsigned long getFlagMillis = 0;
 
-  while (millis() - startMillis < timeOut || millis() - getFlagMillis < timeWait)  // Receive from ESP8266 module until get end word or timeout.
+  while ((!receiveFlag && (millis() - startMillis < timeOut)) ||
+         (receiveFlag && (millis() - getFlagMillis < timeWait)))  // Receive from ESP8266 module until get end word or timeout.
   {
     command = esp8266Serial.readStringUntil('\n');  // Only receive one line of message at a time. To avoid receiving messages that do not belong to this command.
     if (command.length() == 0)
@@ -291,47 +300,80 @@ bool Communication::ReceiveCommandESP8266(String flag, unsigned long timeOut, un
 }
 
 void Communication::StartESP8266()
-{ // This function takes about 2s, then Wi-Fi hotspot will be available. Not save to flash for customer test.
+{ // Cold-boot resilient ESP8266 init: waits for ESP8266 ROM boot on battery power
+  // instead of bailing on a single 20 ms AT+RST timeout.
 #if defined(DEBUG_ESP8266)
   Serial.println(String(millis()) + "ms: ESP config: Start");
 #endif
 
   esp8266Serial.begin(115200);        // ESP8266 module uses 115200 baud rate by default.
-  esp8266Serial.setTimeout(3);        // Set a small value to save time, and avoid command line breaks.
+  esp8266Serial.setTimeout(10);       // Avoid splitting AT lines while keeping response snappy.
 
-  SendCommandESP8266("AT+RST");       // Request reset. Return OK first, then return information and ready/invalid.
-  if (!ReceiveCommandESP8266("OK", 20, 750)) return;  // After 3ms return OK; then after 292ms return ready, 555ms if return invalid.
+  for (byte attempt = 0; attempt < 2; attempt++)
+  {
+    // Wait up to 2.5 s for ESP8266 to finish cold power-up & reply to AT
+    bool alive = false;
+    for (byte i = 0; i < 10; i++)
+    {
+      while (esp8266Serial.available()) esp8266Serial.read();
+      SendCommandESP8266("AT");
+      if (ReceiveCommandESP8266("OK", 250))
+      {
+        alive = true;
+        break;
+      }
+      delay(100);
+    }
+    if (!alive) continue;
+
+    SendCommandESP8266("AT+RST");
+    if (!ReceiveCommandESP8266("OK", 500)) continue;
+    // Wait for ESP8266 post-reset "ready" banner (up to 2.5 s)
+    ReceiveCommandESP8266("ready", 2500, 150);
+    while (esp8266Serial.available()) esp8266Serial.read();
 
 #if defined(WIFI_STATION_SSID) && defined(WIFI_STATION_PWD)
-  SendCommandESP8266("AT+CWMODE_CUR=3");  // Station + SoftAP mode.
-  if (!ReceiveCommandESP8266("OK")) return;
+    SendCommandESP8266("AT+CWMODE_CUR=3");  // Station + SoftAP mode.
+    if (!ReceiveCommandESP8266("OK", 500)) continue;
 
-  SendCommandESP8266("AT+CWJAP_CUR=\"" + String(WIFI_STATION_SSID) + "\",\"" + String(WIFI_STATION_PWD) + "\"");
-  ReceiveCommandESP8266("OK", 8000);      // Join home Wi-Fi (continue to SoftAP fallback if unreachable).
+    // Configure SoftAP BEFORE joining Station so AT+CWJAP_CUR can freely lock
+    // the radio to the router's channel (e.g. Ch 11) without a CWSAP conflict.
+    SendCommandESP8266("AT+CWSAP_CUR=\"" + esp8266SSID + "\",\"" + esp8266PWD + "\"," + String(esp8266CHL) + "," + "4");
+    ReceiveCommandESP8266("OK", 2000);      // Non-fatal: Station mode still works even if SoftAP rejects channel.
+
+    SendCommandESP8266("AT+CWJAP_CUR=\"" + String(WIFI_STATION_SSID) + "\",\"" + String(WIFI_STATION_PWD) + "\"");
+    ReceiveCommandESP8266("OK", 9000, 150); // Join home Wi-Fi (continue to SoftAP fallback if unreachable).
+    while (esp8266Serial.available()) esp8266Serial.read();
 #else
-  SendCommandESP8266("AT+CWMODE_CUR=2");  // Set to SoftAP mode. To creat an AP.
-  if (!ReceiveCommandESP8266("OK")) return;
+    SendCommandESP8266("AT+CWMODE_CUR=2");  // Set to SoftAP mode. To create an AP.
+    if (!ReceiveCommandESP8266("OK", 500)) continue;
+
+    SendCommandESP8266("AT+CWSAP_CUR=\"" + esp8266SSID + "\",\"" + esp8266PWD + "\"," + String(esp8266CHL) + "," + "4");
+    ReceiveCommandESP8266("OK", 2000);
 #endif
 
-  SendCommandESP8266("AT+CIPMUX=1");  // Set multi connection mode.
-  if (!ReceiveCommandESP8266("OK")) return;
+    SendCommandESP8266("AT+CIPMUX=1");  // Set multi connection mode.
+    if (!ReceiveCommandESP8266("OK", 500)) continue;
 
-  SendCommandESP8266("AT+CIPSERVER=1," + String(esp8266Port));  // Creat an TCP Sever .
-  if (!ReceiveCommandESP8266("OK")) return;
+    SendCommandESP8266("AT+CIPSERVER=1," + String(esp8266Port));  // Create TCP Server.
+    if (!ReceiveCommandESP8266("OK", 500)) continue;
 
-  SendCommandESP8266("AT+CIPSTO=0");  // Set the timeout. 0 means no limit.
-  if (!ReceiveCommandESP8266("OK")) return;
+    SendCommandESP8266("AT+CIPSTO=0");  // Set the timeout. 0 means no limit.
+    if (!ReceiveCommandESP8266("OK", 500)) continue;
 
-  SendCommandESP8266("AT+CWSAP_CUR=\"" + esp8266SSID + "\",\"" + esp8266PWD + "\"," + String(esp8266CHL) + "," + "4");  // Creat an AP.
-  if (!ReceiveCommandESP8266("OK", 1100)) return;  // After 18ms return first char, 904ms return OK.
+    esp8266Serial.setTimeout(3);
 
 #if defined(DEBUG_ESP8266)
-  Serial.println(String(millis()) + "ms: ESP config: Success");
-  Serial.println("Build Time: " + String(__DATE__) + " " + String(__TIME__));
-  Serial.println("");
+    Serial.println(String(millis()) + "ms: ESP config: Success");
+    Serial.println("Build Time: " + String(__DATE__) + " " + String(__TIME__));
+    Serial.println("");
 #endif
 
-  isESP8266Available = true;
+    isESP8266Available = true;
+    return;
+  }
+
+  esp8266Serial.setTimeout(3);
 }
 
 void Communication::UpdateESP8266()
@@ -379,7 +421,7 @@ void Communication::HandleOrder(byte inData[], OrderSource orderSource)
     outData[outDataCounter++] = Orders::telemetry;
     outData[outDataCounter++] = vInt / 128;
     outData[outDataCounter++] = vInt % 128;
-    outData[outDataCounter++] = robotAction.robot.power.powerGroupState ? 1 : 0;
+    outData[outDataCounter++] = (robotAction.robot.power.powerGroupState && !robotAction.robot.power.sleepCut) ? 1 : 0;
     outData[outDataCounter++] = (byte)robotAction.robot.state;
     outData[outDataCounter++] = robotAction.IsActiveMode() ? 1 : 0;
     outData[outDataCounter++] = (byte)constrain((int)robotAction.GetBodyLift(), 0, 127);
@@ -645,6 +687,14 @@ void Communication::UpdateCommunication()
 
 void Communication::UpdateOrder()
 {
+  if (robotAction.robot.power.railProtectSleep)
+  {
+    noInterrupts();
+    robotAction.robot.power.railProtectSleep = false;
+    interrupts();
+    if (robotAction.robot.state == Robot::State::Action && robotAction.IsActiveMode())
+      robotAction.SleepMode();
+  }
   UpdateBlockedOrder();
   UpdateAutoSleep();
 }

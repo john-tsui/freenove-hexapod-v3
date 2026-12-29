@@ -357,19 +357,45 @@ test("10cm (100mm) rear-back step climb with virtual IMU, ToF, and foot-switch s
   assert.equal(before.sensors.tofStepHeightMm, 100);
   assert.ok(before.sensors.tofDistanceMm !== null && before.sensors.tofDistanceMm > 0);
 
-  // Run full 5-phase 10 cm climb maneuver
+  // Run full 6-phase 10 cm climb maneuver
   sim.enqueueCommand("climbStep", { targetHeight: 100 });
   let peakPitchDeg = 0;
   let ticks = 0;
+  let phase3FrontYStart = null;
+  let phase3MaxFrontSlide = 0;
+  let sawBothMiddleAirborne = false;
+  let sawL2SoloLift = false;
+  let sawL5SoloLift = false;
+
   while (sim.isBusy && ticks < 2000) {
     sim.stepTick();
     ticks++;
-    const pDeg = sim.getVirtualSensors().imuPitchDeg;
+    const snap = sim.getSnapshot();
+    const pDeg = snap.sensors.imuPitchDeg;
     if (pDeg > peakPitchDeg) peakPitchDeg = pDeg;
+
+    // Verify planted front feet do not slide horizontally during Phase 3 haul-up
+    if (snap.climbPhase.startsWith("3/6:")) {
+      const f1 = sim.bodyToWorld(sim.robot.legs[0].pointNow);
+      if (phase3FrontYStart === null) phase3FrontYStart = f1.y;
+      phase3MaxFrontSlide = Math.max(phase3MaxFrontSlide, Math.abs(f1.y - phase3FrontYStart));
+    }
+
+    // Verify sequential Wave-style middle leg lifts (L2 and L5 never both airborne in Phase 4/5)
+    if (snap.climbPhase.startsWith("4/6:") || snap.climbPhase.startsWith("5/6:")) {
+      const l2Grounded = snap.sensors.footSwitches[1];
+      const l5Grounded = snap.sensors.footSwitches[4];
+      if (!l2Grounded && !l5Grounded) sawBothMiddleAirborne = true;
+      if (!l2Grounded && l5Grounded) sawL2SoloLift = true;
+      if (l2Grounded && !l5Grounded) sawL5SoloLift = true;
+    }
   }
 
   const after = sim.getSnapshot();
   assert.ok(peakPitchDeg >= 30, `Expected rear-back nose pitch >= 30 deg, got ${peakPitchDeg.toFixed(1)}`);
+  assert.ok(phase3MaxFrontSlide < 1.0, `Planted front foot slid ${phase3MaxFrontSlide.toFixed(2)} mm during Phase 3 haul-up`);
+  assert.ok(!sawBothMiddleAirborne, "L2 and L5 must lift sequentially, not simultaneously");
+  assert.ok(sawL2SoloLift && sawL5SoloLift, "Expected sequential solo lifts for both L2 and L5");
   assert.ok(after.world.z >= 120, `Expected robot standing on top of 100mm step (z >= 120mm), got ${after.world.z.toFixed(1)}`);
   assert.ok(Math.abs(after.sensors.imuPitchDeg) < 2, `Expected robot leveled at pitch ~0 deg on top, got ${after.sensors.imuPitchDeg.toFixed(1)}`);
   assert.ok(after.sensors.footSwitches.every(Boolean), "Expected all 6 virtual foot switches grounded on top of 10cm step");

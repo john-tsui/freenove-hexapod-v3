@@ -25,12 +25,16 @@ void Power::Set(float adcReference, float samplingProportion, bool powerGroupAut
   for (int i = 0; i < samplingPeakSize; i++)
     samplingPeakData[i] = 0;
   powerGroupState = false;
+  sleepCut = false;
   railLeftVoltage = 0;
   railRightVoltage = 0;
   railFault = 0;
+  railProtectSleep = false;
+  adcChannelIndex = 0;
   railLeftSagTicks = 0;
   railRightSagTicks = 0;
-  railSampleInit = false;
+  railLeftInit = false;
+  railRightInit = false;
 
   pinMode(powerGroup1Pin, OUTPUT);
   pinMode(powerGroup2Pin, OUTPUT);
@@ -53,7 +57,9 @@ void Power::Update()
     return;
   updateCounter = 0;
 
-  if (powerGroupState)
+  bool wantPower = powerGroupState && !sleepCut;
+
+  if (wantPower)
   {
     if (!powerGroup1State)
     {
@@ -91,73 +97,129 @@ void Power::Update()
   }
 }
 
+void Power::SetSleepCut(bool sleep)
+{
+  sleepCut = sleep;
+  updateCounter = 0;
+
+  if (sleep)
+  {
+    SetPowerGroupState(1, false);
+    SetPowerGroupState(2, false);
+    SetPowerGroupState(3, false);
+    railLeftSagTicks = 0;
+    railRightSagTicks = 0;
+    railFault = 0;
+    railProtectSleep = false;
+  }
+  else if (powerGroupAutoSwitch && powerGroupState)
+  {
+    // Stagger TD1583 U3/U4 enable so 5V rails stabilize without battery droop
+    if (!powerGroup1State) { SetPowerGroupState(1, true); delay(80); }
+    if (!powerGroup2State) { SetPowerGroupState(2, true); delay(80); }
+    if (!powerGroup3State) { SetPowerGroupState(3, true); delay(80); }
+  }
+}
+
 void Power::Sampling()
 {
-  float voltage = analogRead(samplingPin) * adcReference / 1023 / samplingProportion;
+  // Round-robin 1 ADC channel per 20 ms ISR tick (~112 us instead of ~336 us)
+  // so AVR interrupts stay responsive for 400 kHz I2C sensors on P3.
+  byte channel = adcChannelIndex;
+  if (++adcChannelIndex >= 3)
+    adcChannelIndex = 0;
 
-  samplingData[samplingDataCounter++] = voltage;
-  if (samplingDataCounter == samplingSize)
-    samplingDataCounter = 0;
-
-  float peakVoltage = 0;
-  for (int i = 0; i < samplingSize; i++)
-    if (peakVoltage < samplingData[i])
-      peakVoltage = samplingData[i];
-
-  samplingPeakData[samplingPeakDataCounter++] = peakVoltage;
-  if (samplingPeakDataCounter == samplingPeakSize)
-    samplingPeakDataCounter = 0;
-
-  float averagePeakVoltage = 0;
-  for (int i = 0; i < samplingPeakSize; i++)
-    averagePeakVoltage += samplingPeakData[i];
-  averagePeakVoltage /= samplingPeakSize;
-
-  this->voltage = averagePeakVoltage;
-
-  float vLeft = analogRead(railLeftPin) * adcReference / 1023 / samplingProportion;
-  float vRight = analogRead(railRightPin) * adcReference / 1023 / samplingProportion;
-  if (!railSampleInit)
+  if (channel == 0)
   {
-    railLeftVoltage = vLeft;
-    railRightVoltage = vRight;
-    railSampleInit = true;
-  }
-  else
-  {
-    railLeftVoltage = railLeftVoltage * 0.85 + vLeft * 0.15;
-    railRightVoltage = railRightVoltage * 0.85 + vRight * 0.15;
+    float voltage = analogRead(samplingPin) * adcReference / 1023 / samplingProportion;
+
+    samplingData[samplingDataCounter++] = voltage;
+    if (samplingDataCounter == samplingSize)
+      samplingDataCounter = 0;
+
+    float peakVoltage = 0;
+    for (int i = 0; i < samplingSize; i++)
+      if (peakVoltage < samplingData[i])
+        peakVoltage = samplingData[i];
+
+    samplingPeakData[samplingPeakDataCounter++] = peakVoltage;
+    if (samplingPeakDataCounter == samplingPeakSize)
+      samplingPeakDataCounter = 0;
+
+    float averagePeakVoltage = 0;
+    for (int i = 0; i < samplingPeakSize; i++)
+      averagePeakVoltage += samplingPeakData[i];
+    averagePeakVoltage /= samplingPeakSize;
+
+    this->voltage = averagePeakVoltage;
+    return;
   }
 
-  if (powerGroupAutoSwitch && powerGroupState && powerGroup1State && powerGroup2State)
-  {
-    if (railLeftVoltage < 4.55)
-    {
-      if (railLeftSagTicks < 1000) railLeftSagTicks++;
-      if (railLeftSagTicks >= 75) railFault |= 1;
-    }
-    else if (railLeftVoltage > 4.75)
-    {
-      railLeftSagTicks = 0;
-      railFault &= ~1;
-    }
-
-    if (railRightVoltage < 4.55)
-    {
-      if (railRightSagTicks < 1000) railRightSagTicks++;
-      if (railRightSagTicks >= 75) railFault |= 2;
-    }
-    else if (railRightVoltage > 4.75)
-    {
-      railRightSagTicks = 0;
-      railFault &= ~2;
-    }
-  }
-  else
+  bool railsEnabled = powerGroupAutoSwitch && powerGroupState && !sleepCut && powerGroup1State && powerGroup2State;
+  if (!railsEnabled)
   {
     railLeftSagTicks = 0;
     railRightSagTicks = 0;
     railFault = 0;
+    railProtectSleep = false;
+  }
+
+  if (channel == 1)
+  {
+    float vLeft = analogRead(railLeftPin) * adcReference / 1023 / samplingProportion;
+    if (!railLeftInit)
+    {
+      railLeftVoltage = vLeft;
+      railLeftInit = true;
+    }
+    else
+    {
+      railLeftVoltage = railLeftVoltage * 0.75 + vLeft * 0.25;
+    }
+
+    if (railsEnabled)
+    {
+      if (railLeftVoltage < 4.55)
+      {
+        if (railLeftSagTicks < 1000) railLeftSagTicks++;
+        // 60 ms per rail sample: 25 ticks = 1.5 s fault, 42 ticks = ~2.5 s auto-park
+        if (railLeftSagTicks >= 25) railFault |= 1;
+        if (railLeftSagTicks == 42) railProtectSleep = true;
+      }
+      else if (railLeftVoltage > 4.75)
+      {
+        railLeftSagTicks = 0;
+        railFault &= ~1;
+      }
+    }
+  }
+  else
+  {
+    float vRight = analogRead(railRightPin) * adcReference / 1023 / samplingProportion;
+    if (!railRightInit)
+    {
+      railRightVoltage = vRight;
+      railRightInit = true;
+    }
+    else
+    {
+      railRightVoltage = railRightVoltage * 0.75 + vRight * 0.25;
+    }
+
+    if (railsEnabled)
+    {
+      if (railRightVoltage < 4.55)
+      {
+        if (railRightSagTicks < 1000) railRightSagTicks++;
+        if (railRightSagTicks >= 25) railFault |= 2;
+        if (railRightSagTicks == 42) railProtectSleep = true;
+      }
+      else if (railRightVoltage > 4.75)
+      {
+        railRightSagTicks = 0;
+        railFault &= ~2;
+      }
+    }
   }
 }
 
@@ -281,6 +343,21 @@ void RobotJoint::RotateToDirectly(float jointAngle)
 
   jointAngleNow = jointAngle;
   servoAngleNow = servoAngle;
+}
+
+void RobotJoint::Detach()
+{
+  if (servo.attached())
+    servo.detach();
+  pinMode(servoPin, OUTPUT);
+  digitalWrite(servoPin, LOW);
+  isFirstRotate = true;
+}
+
+void RobotJoint::Reattach()
+{
+  if (!servo.attached())
+    RotateToDirectly(jointAngleNow);
 }
 
 float RobotJoint::GetJointAngle(float servoAngle)
@@ -427,6 +504,20 @@ void RobotLeg::MoveToDirectlyRelatively(Point point)
   MoveToDirectly(point);
 }
 
+void RobotLeg::DetachServos()
+{
+  jointA.Detach();
+  jointB.Detach();
+  jointC.Detach();
+}
+
+void RobotLeg::ReattachServos()
+{
+  jointA.Reattach();
+  jointB.Reattach();
+  jointC.Reattach();
+}
+
 void RobotLeg::RotateToDirectly(float alpha, float beta, float gamma)
 {
   jointC.RotateToDirectly(gamma);
@@ -552,6 +643,7 @@ void Robot::Start()
 
 void Robot::InstallState()
 {
+  WakeServos();
   state = State::Install;
   SetOffsetEnableState(false);
   SetSpeed(RobotLeg::defaultStepDistance);
@@ -566,6 +658,7 @@ void Robot::InstallState()
 
 void Robot::CalibrateState()
 {
+  WakeServos();
   state = State::Calibrate;
   SetOffsetEnableState(false);
   SetSpeed(RobotLeg::defaultStepDistance);
@@ -588,6 +681,7 @@ void Robot::CalibrateServos()
 
 void Robot::CalibrateVerify()
 {
+  WakeServos();
   state = State::Calibrate;
   SetSpeed(RobotLeg::defaultStepDistance);
   MoveTo(calibrateStatePoints);
@@ -599,11 +693,39 @@ void Robot::CalibrateVerify()
 
 void Robot::BootState()
 {
+  WakeServos();
   SetOffsetEnableState(true);
   SetSpeed(RobotLeg::defaultStepDistance);
   MoveTo(bootPoints);
   WaitUntilFree();
   state = State::Boot;
+}
+
+void Robot::SleepServos()
+{
+  // Detach all 18 PWM pins (driven LOW to avoid ESD-diode back-powering)
+  // before shutting down U3/U4 TD1583 5V servo buck regulators.
+  leg1.DetachServos();
+  leg2.DetachServos();
+  leg3.DetachServos();
+  leg4.DetachServos();
+  leg5.DetachServos();
+  leg6.DetachServos();
+  delay(20);
+  power.SetSleepCut(true);
+}
+
+void Robot::WakeServos()
+{
+  if (!power.sleepCut)
+    return;
+  power.SetSleepCut(false);
+  leg1.ReattachServos();
+  leg2.ReattachServos();
+  leg3.ReattachServos();
+  leg4.ReattachServos();
+  leg5.ReattachServos();
+  leg6.ReattachServos();
 }
 
 void Robot::MoveTo(RobotLegsPoints points)
@@ -792,6 +914,7 @@ void RobotAction::SetActionGroup(int group)
 
 void RobotAction::ActiveMode()
 {
+  robot.WakeServos();
   ActionState();
   if (legsState != LegsState::CrawlState)
     InitialState();
@@ -806,17 +929,21 @@ void RobotAction::ActiveMode()
 
 void RobotAction::SleepMode()
 {
+  if (mode == Mode::Sleep)
+  {
+    robot.SleepServos();
+    return;
+  }
   ActionState();
   if (legsState != LegsState::CrawlState)
     InitialState();
-  if (mode == Mode::Sleep)
-    return;
 
   CenterLegs();
   LegsMoveToRelatively(Point(0, 0, bodyLift), bodyLiftSpeed);
 
   legsState = LegsState::CrawlState;
   mode = Mode::Sleep;
+  robot.SleepServos();
 }
 
 void RobotAction::SwitchMode()
@@ -840,6 +967,7 @@ void RobotAction::ResetAndSleep()
   legsState = LegsState::CrawlState;
   legMoveIndex = 1;
   lastChangeLegsStatePoints = initialPoints;
+  robot.SleepServos();
 }
 
 void RobotAction::CrawlForward()

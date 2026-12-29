@@ -1,0 +1,769 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Hexapod V3 — Switch Pro &amp; Note 9 Controller</title>
+<style>
+  :root {
+    --bg: #0d1117;
+    --card: #161b22;
+    --border: #30363d;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --accent: #38bdf8;
+    --ok: #3fb950;
+    --warn: #d29922;
+    --err: #f85149;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    padding: 12px;
+    max-width: 980px;
+    margin-inline: auto;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  h1 { font-size: 1.05rem; margin: 0; letter-spacing: 0.02em; }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 0.8rem;
+    background: var(--card);
+    border: 1px solid var(--border);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.ok { background: var(--ok); }
+  .dot.warn { background: var(--warn); }
+  .dot.err { background: var(--err); }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+    gap: 12px;
+  }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px;
+  }
+  .card h2 {
+    margin: 0 0 10px 0;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  input[type="text"], input[type="range"] { accent-color: var(--accent); }
+  input[type="text"] {
+    flex: 1;
+    min-width: 120px;
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 0.9rem;
+  }
+  button {
+    background: #21262d;
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 9px 12px;
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  button:active { transform: scale(0.97); }
+  button.primary { background: #0ea5e9; border-color: #38bdf8; color: #04131d; }
+  button.active-gait { background: #1f6feb; border-color: #58a6ff; }
+  button.danger { background: #49161a; border-color: var(--err); color: #ffb4b0; }
+  .sticks {
+    display: flex;
+    justify-content: space-around;
+    align-items: center;
+    gap: 12px;
+    margin: 8px 0;
+  }
+  .stick-wrap { text-align: center; }
+  .stick-pad {
+    width: 124px;
+    height: 124px;
+    border-radius: 50%;
+    background: radial-gradient(circle, #1f2937 0%, #0d1117 75%);
+    border: 1px solid var(--border);
+    position: relative;
+    touch-action: none;
+    user-select: none;
+  }
+  .stick-knob {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    background: var(--accent);
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    box-shadow: 0 0 12px rgba(56, 189, 248, 0.5);
+    pointer-events: none;
+  }
+  .stick-label { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .stat {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    text-align: center;
+  }
+  .stat .k { font-size: 0.7rem; color: var(--muted); }
+  .stat .v { font-size: 1.05rem; font-weight: 700; margin-top: 2px; }
+  .legs {
+    display: grid;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 4px;
+    margin-top: 8px;
+  }
+  .leg {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px;
+    text-align: center;
+    font-size: 0.72rem;
+  }
+  .map-list {
+    font-size: 0.78rem;
+    color: var(--muted);
+    line-height: 1.55;
+    margin: 0;
+    padding-left: 16px;
+  }
+  .map-list strong { color: var(--text); }
+  .slider-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .slider-row input { flex: 1; }
+  .badge { font-family: ui-monospace, monospace; font-size: 0.78rem; color: var(--accent); }
+  .card-full { grid-column: 1 / -1; }
+  .mirror-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .mirror-head h2 { margin: 0; }
+  .mirror-head button { padding: 5px 10px; font-size: 0.76rem; }
+  #mirrorCanvas {
+    width: 100%;
+    height: 300px;
+    display: block;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: #0b0f17;
+    touch-action: none;
+  }
+  .mirror-hud {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin-top: 8px;
+    font-size: 0.78rem;
+    color: var(--muted);
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Freenove Hexapod V3 — Switch Pro &amp; Note 9</h1>
+  <div class="row">
+    <span class="pill"><span id="robotDot" class="dot"></span><span id="robotStatus">Disconnected</span></span>
+    <span class="pill"><span id="padDot" class="dot"></span><span id="padStatus">No Controller (Press any button)</span></span>
+  </div>
+</header>
+
+<div class="grid">
+  <!-- Live 3D Digital-Twin Mirror -->
+  <section class="card card-full">
+    <div class="mirror-head">
+      <h2>3D Digital-Twin Mirror (Expected Robot Motion)</h2>
+      <div class="row">
+        <button id="camIso" class="active-gait">Iso</button>
+        <button id="camTop">Top</button>
+        <button id="camSide">Side</button>
+        <button id="camFollow" class="active-gait">Follow</button>
+        <button id="btnMirrorReset">Reset View</button>
+      </div>
+    </div>
+    <canvas id="mirrorCanvas"></canvas>
+    <div class="mirror-hud">
+      <span>Sim Pose: <strong id="mPose" class="badge">0, 0 mm · 0°</strong></span>
+      <span>Sim Mode: <strong id="mMode" class="badge">Sleep</strong></span>
+      <span>Grounded: <strong id="mGnd" class="badge">6/6</strong></span>
+      <span>Last Mirrored: <strong id="mCmd" class="badge">Idle</strong></span>
+    </div>
+  </section>
+
+  <!-- Connection -->
+  <section class="card">
+    <h2>Connection</h2>
+    <div class="row">
+      <input id="hostInput" type="text" placeholder="Robot IP (e.g. 192.168.1.42 or 127.0.0.1)">
+      <button class="primary" id="btnConnect">Connect</button>
+      <button id="btnAuto">Auto</button>
+      <button id="btnEmu">Emulator</button>
+    </div>
+    <div id="connMsg" style="margin-top:6px;font-size:0.78rem;color:var(--muted);min-height:1.1em;"></div>
+    <div class="row" style="margin-top:10px;">
+      <button id="btnWake" class="primary">Wake (A)</button>
+      <button id="btnSleep">Sleep (B)</button>
+      <button id="btnReset" class="danger">Reset (+)</button>
+      <button id="btnCenter">Center (X)</button>
+    </div>
+    <div class="row" style="margin-top:10px;">
+      <button id="gait1" class="active-gait">Tripod (↑)</button>
+      <button id="gait2">Ripple (←/→)</button>
+      <button id="gait3">Wave (↓)</button>
+    </div>
+  </section>
+
+  <!-- Sticks & Touch Control -->
+  <section class="card">
+    <h2>Live Sticks (Switch Pro or Touch)</h2>
+    <div class="sticks">
+      <div class="stick-wrap">
+        <div id="leftPad" class="stick-pad"><div id="leftKnob" class="stick-knob"></div></div>
+        <div class="stick-label">Left: Crawl X/Y <span id="leftRead" class="badge">0, 0</span></div>
+      </div>
+      <div class="stick-wrap">
+        <div id="rightPad" class="stick-pad"><div id="rightKnob" class="stick-knob"></div></div>
+        <div class="stick-label">Right: Turn / Twist <span id="rightRead" class="badge">0°</span></div>
+      </div>
+    </div>
+    <div class="slider-row">
+      <span style="font-size:0.8rem;">Body Height</span>
+      <input id="heightSlider" type="range" min="0" max="45" value="25">
+      <span id="heightVal" class="badge">25 mm</span>
+    </div>
+    <div class="slider-row">
+      <span style="font-size:0.8rem;">Deadzone</span>
+      <input id="dzSlider" type="range" min="5" max="30" value="14">
+      <span id="dzVal" class="badge">0.14</span>
+      <label style="font-size:0.78rem;display:flex;align-items:center;gap:4px;">
+        <input id="speedMode" type="checkbox"> Precision
+      </label>
+    </div>
+    <div class="slider-row" style="font-size:0.78rem;gap:12px;">
+      <span style="color:var(--muted);">Invert:</span>
+      <label style="display:flex;align-items:center;gap:4px;"><input id="invLX" type="checkbox"> Left X</label>
+      <label style="display:flex;align-items:center;gap:4px;"><input id="invLY" type="checkbox"> Left Y</label>
+      <label style="display:flex;align-items:center;gap:4px;"><input id="invRX" type="checkbox"> Right X</label>
+      <label style="display:flex;align-items:center;gap:4px;"><input id="invRY" type="checkbox"> Right Y</label>
+    </div>
+  </section>
+
+  <!-- Telemetry HUD -->
+  <section class="card">
+    <h2>Live Telemetry</h2>
+    <div class="stats">
+      <div class="stat"><div class="k">Battery</div><div id="tBatt" class="v">-- V</div></div>
+      <div class="stat"><div class="k">U3 (Left 5V)</div><div id="tU3" class="v">-- V</div></div>
+      <div class="stat"><div class="k">U4 (Right 5V)</div><div id="tU4" class="v">-- V</div></div>
+      <div class="stat"><div class="k">State</div><div id="tState" class="v">--</div></div>
+      <div class="stat"><div class="k">Mode</div><div id="tMode" class="v">--</div></div>
+      <div class="stat"><div class="k">Lift</div><div id="tLift" class="v">-- mm</div></div>
+    </div>
+    <div class="legs" id="legsBox">
+      <div class="leg">L1<br>0</div><div class="leg">L2<br>0</div><div class="leg">L3<br>0</div>
+      <div class="leg">L4<br>0</div><div class="leg">L5<br>0</div><div class="leg">L6<br>0</div>
+    </div>
+  </section>
+
+  <!-- Switch Pro Mapping Reference -->
+  <section class="card">
+    <h2>Switch Pro Mapping</h2>
+    <ul class="map-list">
+      <li><strong>Left Stick:</strong> Omni-directional walk / crab strafe</li>
+      <li><strong>Right Stick X:</strong> Turn left / right</li>
+      <li><strong>Hold L + Sticks:</strong> 6-DOF Body Shift &amp; Pitch/Roll Twist</li>
+      <li><strong>ZL / ZR:</strong> Lower / Raise body height (0–45 mm)</li>
+      <li><strong>D-Pad ↑ / ←→ / ↓:</strong> Tripod / Ripple / Wave gait</li>
+      <li><strong>A / B:</strong> Wake / Sleep &nbsp;·&nbsp; <strong>X:</strong> Center Twist &nbsp;·&nbsp; <strong>+:</strong> Reset &nbsp;·&nbsp; <strong>-:</strong> Precision Mode</li>
+    </ul>
+  </section>
+</div>
+
+<script type="module">
+import { HexapodSimulator, RobotMode, RAD2DEG } from '/emulator/kinematics.js';
+import { HexapodRenderer3D } from '/emulator/renderer3d.js';
+
+const $ = (id) => document.getElementById(id);
+
+// ---- 3D Digital-Twin Mirror ----
+const mirrorCanvas = $('mirrorCanvas');
+const sim = new HexapodSimulator();
+let renderer = null;
+const MIRROR_ZOOM_OUT = 1.1 ** 4; // ~4 wheel steps zoomed out (~600 mm default)
+try {
+  renderer = new HexapodRenderer3D(mirrorCanvas);
+  renderer.camera.followRobot = true;
+  renderer.camera.distance = Math.round(410 * MIRROR_ZOOM_OUT);
+} catch (err) {
+  $('mCmd').textContent = `3D unavailable: ${err.message}`;
+}
+
+let lastMirroredSeq = -1;
+let simSyncedInitial = false;
+let lastFrameMs = performance.now();
+let tickAccum = 0;
+let mirrorHudTimer = 0;
+
+function mirrorCommand(entry) {
+  const t = entry.type;
+  $('mCmd').textContent = t === 'crawl'
+    ? `crawl(${entry.x ?? 0}, ${entry.y ?? 0}, ${entry.angle ?? 0}°)`
+    : t;
+  if (t === 'active') sim.enqueueCommand('activeMode');
+  else if (t === 'sleep') sim.enqueueCommand('sleepMode');
+  else if (t === 'switch') sim.enqueueCommand('switchMode');
+  else if (t === 'reset') sim.enqueueCommand('bootState');
+  else if (t === 'gait') sim.enqueueCommand('actionGroup', { group: entry.group ?? 1 });
+  else if (t === 'height') sim.enqueueCommand('changeBodyHeight', { height: entry.height ?? 25 });
+  else if (t === 'twist') {
+    sim.enqueueCommand('twistBody', {
+      xMove: -(entry.xm ?? 0),
+      yMove: entry.ym ?? 0,
+      zMove: entry.zm ?? 0,
+      xRotate: entry.xr ?? 0,
+      yRotate: entry.yr ?? 0,
+      zRotate: -(entry.zr ?? 0),
+    });
+  } else if (t === 'crawl') {
+    if (sim._commandQueue.length < 2) {
+      // Physical robot uses +X=Left, +angle=TurnRight; WebGL sim uses +X=Right, +yaw=CCW(Left)
+      sim.enqueueCommand('crawl', {
+        x: -(entry.x ?? 0),
+        y: entry.y ?? 0,
+        angle: -(entry.angle ?? 0),
+      });
+    }
+  }
+}
+
+function setCamBtn(activeId) {
+  ['camIso', 'camTop', 'camSide'].forEach((id) => $(id).classList.toggle('active-gait', id === activeId));
+}
+$('camIso').onclick = () => { if (renderer) { renderer.setCameraPreset('iso', sim.world); renderer.camera.distance = Math.round(410 * MIRROR_ZOOM_OUT); setCamBtn('camIso'); } };
+$('camTop').onclick = () => { if (renderer) { renderer.setCameraPreset('top', sim.world); renderer.camera.distance = Math.round(460 * MIRROR_ZOOM_OUT); setCamBtn('camTop'); } };
+$('camSide').onclick = () => { if (renderer) { renderer.setCameraPreset('side', sim.world); renderer.camera.distance = Math.round(360 * MIRROR_ZOOM_OUT); setCamBtn('camSide'); } };
+$('camFollow').onclick = () => {
+  if (!renderer) return;
+  renderer.camera.followRobot = !renderer.camera.followRobot;
+  $('camFollow').classList.toggle('active-gait', renderer.camera.followRobot);
+};
+$('btnMirrorReset').onclick = () => {
+  sim.resetWorldPose();
+  if (renderer) {
+    renderer.setCameraPreset('iso', sim.world);
+    renderer.camera.distance = Math.round(410 * MIRROR_ZOOM_OUT);
+  }
+  setCamBtn('camIso');
+};
+
+function renderMirror(nowMs) {
+  const dt = Math.min(nowMs - lastFrameMs, 100);
+  lastFrameMs = nowMs;
+  tickAccum += dt;
+  let steps = 0;
+  while (tickAccum >= 20 && steps < 8) {
+    sim.stepTick();
+    tickAccum -= 20;
+    steps++;
+  }
+  const snap = sim.getSnapshot();
+  if (renderer) renderer.render(snap, sim.trails, nowMs / 1000);
+  mirrorHudTimer += dt;
+  if (mirrorHudTimer >= 100) {
+    mirrorHudTimer = 0;
+    $('mPose').textContent = `${Math.round(snap.world.x)}, ${Math.round(snap.world.y)} mm · ${Math.round(snap.world.yaw * RAD2DEG)}°`;
+    $('mMode').textContent = snap.mode === RobotMode.Active ? 'Active' : 'Sleep';
+    $('mGnd').textContent = `${snap.groundedCount}/6`;
+  }
+  requestAnimationFrame(renderMirror);
+}
+requestAnimationFrame(renderMirror);
+let targetHeight = 25;
+let lastSend = 0;
+let lastCrawl = { x: 0, y: 0, ang: 0 };
+let prevBtns = [];
+let touchL = { active: false, x: 0, y: 0 };
+let touchR = { active: false, x: 0, y: 0 };
+let nativePad = { connected: false, name: '', lx: 0, ly: 0, rx: 0, ry: 0, twistHeld: false, precision: false };
+
+let cmdInFlight = false;
+async function sendCmd(payload, priority = false) {
+  if (cmdInFlight && !priority) return;
+  cmdInFlight = true;
+  try {
+    await fetch('/api/cmd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {} finally {
+    cmdInFlight = false;
+  }
+}
+
+async function connectHost(host) {
+  const autoBtn = $('btnAuto');
+  const connBtn = $('btnConnect');
+  const msgEl = $('connMsg');
+  const isAuto = host === 'auto';
+  autoBtn.disabled = true;
+  connBtn.disabled = true;
+  if (isAuto) {
+    autoBtn.textContent = 'Scanning...';
+    msgEl.style.color = 'var(--accent)';
+    msgEl.textContent = 'Scanning LAN, SoftAP (192.168.4.1), and Emulator (127.0.0.1)...';
+  } else if (host) {
+    connBtn.textContent = 'Connecting...';
+    msgEl.style.color = 'var(--muted)';
+    msgEl.textContent = `Connecting to ${host}:65535...`;
+  }
+  try {
+    const res = await fetch('/api/connect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ host }),
+    });
+    const data = await res.json();
+    if (data.host) $('hostInput').value = data.host;
+    if (data.ok && data.connected) {
+      msgEl.style.color = 'var(--ok)';
+      msgEl.textContent = `Connected to ${data.host}:65535`;
+    } else {
+      msgEl.style.color = 'var(--err)';
+      msgEl.textContent = data.error || 'Connection failed';
+    }
+  } catch (err) {
+    msgEl.style.color = 'var(--err)';
+    msgEl.textContent = 'Bridge request failed: ' + err.message;
+  } finally {
+    autoBtn.disabled = false;
+    connBtn.disabled = false;
+    autoBtn.textContent = 'Auto';
+    connBtn.textContent = 'Connect';
+  }
+}
+
+$('btnConnect').onclick = () => connectHost($('hostInput').value.trim());
+$('btnAuto').onclick = () => connectHost('auto');
+$('btnEmu').onclick = () => connectHost('127.0.0.1');
+$('btnWake').onclick = () => sendCmd({ type: 'active' }, true);
+$('btnSleep').onclick = () => sendCmd({ type: 'sleep' }, true);
+$('btnReset').onclick = () => sendCmd({ type: 'reset' }, true);
+$('btnCenter').onclick = () => {
+  targetHeight = 25;
+  $('heightSlider').value = 25;
+  $('heightVal').textContent = '25 mm';
+  sendCmd({ type: 'twist', xm: 0, ym: 0, zm: 0, xr: 0, yr: 0, zr: 0 }, true);
+  sendCmd({ type: 'height', height: 25 }, true);
+};
+
+function setGait(g) {
+  [1, 2, 3].forEach((n) => $('gait' + n).classList.toggle('active-gait', n === g));
+  sendCmd({ type: 'gait', group: g }, true);
+}
+$('gait1').onclick = () => setGait(1);
+$('gait2').onclick = () => setGait(2);
+$('gait3').onclick = () => setGait(3);
+
+$('heightSlider').oninput = (e) => {
+  targetHeight = Number(e.target.value);
+  $('heightVal').textContent = targetHeight + ' mm';
+};
+$('heightSlider').onchange = () => sendCmd({ type: 'height', height: targetHeight });
+$('dzSlider').oninput = (e) => {
+  const dz = Number(e.target.value) / 100;
+  $('dzVal').textContent = dz.toFixed(2);
+  syncGamepadConfig();
+};
+
+function getInvertState() {
+  return {
+    lx: $('invLX').checked,
+    ly: $('invLY').checked,
+    rx: $('invRX').checked,
+    ry: $('invRY').checked,
+  };
+}
+
+function syncGamepadConfig() {
+  const invert = getInvertState();
+  try { localStorage.setItem('hexapod_axis_invert', JSON.stringify(invert)); } catch {}
+  fetch('/api/gamepad', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      invert,
+      deadzone: Number($('dzSlider').value) / 100,
+      precision: $('speedMode').checked,
+    }),
+  }).catch(() => {});
+}
+
+// Restore saved invert preferences and sync to backend
+try {
+  const saved = JSON.parse(localStorage.getItem('hexapod_axis_invert') || '{}');
+  if (saved.lx) $('invLX').checked = true;
+  if (saved.ly) $('invLY').checked = true;
+  if (saved.rx) $('invRX').checked = true;
+  if (saved.ry) $('invRY').checked = true;
+} catch {}
+['invLX', 'invLY', 'invRX', 'invRY', 'speedMode'].forEach((id) => {
+  $(id).addEventListener('change', syncGamepadConfig);
+});
+syncGamepadConfig();
+
+// Touch virtual sticks (works on Samsung Note 9 without controller too)
+function bindTouchStick(padEl, state) {
+  const update = (clientX, clientY) => {
+    const r = padEl.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const maxR = r.width * 0.42;
+    let dx = (clientX - cx) / maxR;
+    let dy = (clientY - cy) / maxR;
+    const mag = Math.hypot(dx, dy);
+    if (mag > 1) { dx /= mag; dy /= mag; }
+    state.x = dx;
+    state.y = dy;
+  };
+  padEl.addEventListener('pointerdown', (e) => {
+    padEl.setPointerCapture(e.pointerId);
+    state.active = true;
+    update(e.clientX, e.clientY);
+  });
+  padEl.addEventListener('pointermove', (e) => { if (state.active) update(e.clientX, e.clientY); });
+  const end = () => { state.active = false; state.x = 0; state.y = 0; };
+  padEl.addEventListener('pointerup', end);
+  padEl.addEventListener('pointercancel', end);
+}
+bindTouchStick($('leftPad'), touchL);
+bindTouchStick($('rightPad'), touchR);
+
+function applyDeadzone(v, dz) {
+  if (Math.abs(v) < dz) return 0;
+  return Math.sign(v) * ((Math.abs(v) - dz) / (1 - dz));
+}
+
+function setKnob(el, x, y) {
+  el.style.left = (50 + x * 36) + '%';
+  el.style.top = (50 + y * 36) + '%';
+}
+
+function pollGamepad() {
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  let pad = null;
+  for (const p of pads) {
+    if (p && p.connected) { pad = p; break; }
+  }
+
+  const dz = Number($('dzSlider').value) / 100;
+  const inv = getInvertState();
+  const sLX = inv.lx ? -1 : 1;
+  const sLY = inv.ly ? -1 : 1;
+  const sRX = inv.rx ? -1 : 1;
+  const sRY = inv.ry ? -1 : 1;
+  let lx = touchL.active ? touchL.x * sLX : 0;
+  let ly = touchL.active ? touchL.y * sLY : 0;
+  let rx = touchR.active ? touchR.x * sRX : 0;
+  let ry = touchR.active ? touchR.y * sRY : 0;
+  let twistHeld = false;
+
+  if (pad) {
+    $('padDot').className = 'dot ok';
+    $('padStatus').textContent = pad.id.slice(0, 34);
+    if (!touchL.active) {
+      lx = applyDeadzone(pad.axes[0] || 0, dz) * sLX;
+      ly = applyDeadzone(pad.axes[1] || 0, dz) * sLY;
+    }
+    if (!touchR.active) {
+      rx = applyDeadzone(pad.axes[2] || 0, dz) * sRX;
+      ry = applyDeadzone(pad.axes[3] || 0, dz) * sRY;
+    }
+
+    const pressed = (i) => !!(pad.buttons[i] && pad.buttons[i].pressed);
+    const justPressed = (i) => pressed(i) && !prevBtns[i];
+
+    twistHeld = pressed(4); // L bumper
+
+    // Switch Pro standard mapping (B=0, A=1, Y=2, X=3)
+    if (justPressed(1)) sendCmd({ type: 'active' });      // A -> Wake
+    if (justPressed(0)) sendCmd({ type: 'sleep' });       // B -> Sleep
+    if (justPressed(3)) $('btnCenter').click();           // X -> Center
+    if (justPressed(9)) sendCmd({ type: 'reset' });       // + -> Reset
+    if (justPressed(8)) $('speedMode').checked = !$('speedMode').checked; // - -> Precision
+    if (justPressed(12)) setGait(1);                      // D-Pad Up -> Tripod
+    if (justPressed(14) || justPressed(15)) setGait(2);   // D-Pad L/R -> Ripple
+    if (justPressed(13)) setGait(3);                      // D-Pad Down -> Wave
+
+    // ZL (6) lowers height, ZR (7) raises height
+    if (!twistHeld && (pressed(6) || pressed(7))) {
+      const delta = (pressed(7) ? 1 : 0) - (pressed(6) ? 1 : 0);
+      if (delta !== 0 && performance.now() - lastSend > 120) {
+        targetHeight = Math.max(0, Math.min(45, targetHeight + delta * 3));
+        $('heightSlider').value = targetHeight;
+        $('heightVal').textContent = targetHeight + ' mm';
+        sendCmd({ type: 'height', height: targetHeight });
+        lastSend = performance.now();
+      }
+    }
+
+    prevBtns = pad.buttons.map((b) => !!b.pressed);
+  } else if (nativePad.connected) {
+    $('padDot').className = 'dot ok';
+    $('padStatus').textContent = nativePad.name || 'Switch Pro (Windows HID)';
+    if (!touchL.active) {
+      lx = nativePad.lx || 0;
+      ly = nativePad.ly || 0;
+    }
+    if (!touchR.active) {
+      rx = nativePad.rx || 0;
+      ry = nativePad.ry || 0;
+    }
+    twistHeld = !!nativePad.twistHeld;
+    $('speedMode').checked = !!nativePad.precision;
+  } else {
+    $('padDot').className = 'dot';
+    $('padStatus').textContent = 'No Controller (Press any button)';
+  }
+
+  setKnob($('leftKnob'), lx, ly);
+  setKnob($('rightKnob'), rx, ry);
+
+  // If native Windows HID is active and user isn't dragging touch sticks,
+  // Python drives the robot directly — only update UI readouts here.
+  const nativeDriving = !pad && nativePad.connected && !touchL.active && !touchR.active;
+  const scale = $('speedMode').checked ? 0.55 : 1.0;
+  const now = performance.now();
+
+  if (twistHeld) {
+    const xm = Math.round(lx * 25 * scale);
+    const ym = Math.round(-ly * 25 * scale);
+    const xr = Math.round(-ry * 12 * scale);
+    const yr = Math.round(rx * 12 * scale);
+    $('leftRead').textContent = `Shift ${xm},${ym}`;
+    $('rightRead').textContent = `Tilt ${xr}°,${yr}°`;
+    if (!nativeDriving && now - lastSend > 50) {
+      sendCmd({ type: 'twist', xm, ym, zm: 0, xr, yr, zr: 0 });
+      lastSend = now;
+    }
+  } else {
+    // FNHRBasic.cpp: +X = CrawlLeft, -X = CrawlRight
+    const cx = Math.round(-lx * 60 * scale);
+    const cy = Math.round(-ly * 60 * scale);
+    const ang = Math.round(rx * 25 * scale);
+    const active = Math.abs(cx) > 3 || Math.abs(cy) > 3 || Math.abs(ang) > 2;
+    const outX = active ? cx : 0;
+    const outY = active ? cy : 0;
+    const outA = active ? ang : 0;
+    $('leftRead').textContent = `${outX}, ${outY}`;
+    $('rightRead').textContent = `${outA}°`;
+
+    const changed =
+      Math.abs(outX - lastCrawl.x) >= 3 ||
+      Math.abs(outY - lastCrawl.y) >= 3 ||
+      Math.abs(outA - lastCrawl.ang) >= 2 ||
+      (active !== (lastCrawl.x !== 0 || lastCrawl.y !== 0 || lastCrawl.ang !== 0));
+
+    if (!nativeDriving && ((changed && now - lastSend > 35) || (active && now - lastSend > 120))) {
+      lastCrawl = { x: outX, y: outY, ang: outA };
+      sendCmd({ type: 'crawl', x: outX, y: outY, angle: outA });
+      lastSend = now;
+    }
+  }
+
+  requestAnimationFrame(pollGamepad);
+}
+
+async function pollStatus() {
+  try {
+    const res = await fetch('/api/status');
+    const st = await res.json();
+    if (st.gamepad) nativePad = st.gamepad;
+
+    // Sync 3D digital-twin mirror with robot commands & initial state
+    if (!simSyncedInitial && st.connected && st.telemetry) {
+      simSyncedInitial = true;
+      if (st.gait) sim.enqueueCommand('actionGroup', { group: st.gait });
+      if (st.telemetry.mode === 'Active') sim.enqueueCommand('activeMode');
+      if (Array.isArray(st.cmdLog) && st.cmdLog.length > 0) {
+        lastMirroredSeq = st.cmdLog[st.cmdLog.length - 1].seq;
+      } else {
+        lastMirroredSeq = 0;
+      }
+    }
+    if (Array.isArray(st.cmdLog)) {
+      if (lastMirroredSeq < 0) {
+        lastMirroredSeq = st.cmdLog.length > 0 ? st.cmdLog[st.cmdLog.length - 1].seq : 0;
+      } else {
+        for (const entry of st.cmdLog) {
+          if (entry.seq > lastMirroredSeq) {
+            lastMirroredSeq = entry.seq;
+            mirrorCommand(entry);
+          }
+        }
+      }
+    }
+    if (!$('hostInput').value && st.host) $('hostInput').value = st.host;
+    $('robotDot').className = 'dot ' + (st.connected ? 'ok' : 'err');
+    $('robotStatus').textContent = st.connected
+      ? `Connected (${st.host})`
+      : (st.error ? `Offline: ${st.error}` : 'Disconnected');
+    [1, 2, 3].forEach((n) => $('gait' + n).classList.toggle('active-gait', n === st.gait));
+
+    const t = st.telemetry || {};
+    $('tBatt').textContent = t.voltage ? `${t.voltage.toFixed(2)} V` : '-- V';
+    $('tU3').textContent = t.u3 != null ? `${t.u3.toFixed(2)} V` : '-- V';
+    $('tU4').textContent = t.u4 != null ? `${t.u4.toFixed(2)} V` : '-- V';
+    $('tState').textContent = t.state || '--';
+    $('tMode').textContent = t.mode || '--';
+    $('tLift').textContent = t.bodyLift != null ? `${t.bodyLift} mm` : '-- mm';
+    if (Array.isArray(t.legZ) && t.legZ.length === 6) {
+      const legs = $('legsBox').children;
+      for (let i = 0; i < 6; i++) {
+        legs[i].innerHTML = `L${i + 1}<br>${t.legZ[i]}`;
+      }
+    }
+  } catch {}
+  setTimeout(pollStatus, 350);
+}
+
+requestAnimationFrame(pollGamepad);
+pollStatus();
+</script>
+</body>
+</html>

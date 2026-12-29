@@ -695,6 +695,7 @@ export class HexapodSimulator {
       if (this._phaseQueue.length > 0) {
         const fn = this._phaseQueue.shift();
         fn();
+        if (this._climbStepActive) break;
       } else {
         if (this._activeCommand) {
           const doneCb = this._activeCommand.onDone;
@@ -1652,7 +1653,7 @@ export class HexapodSimulator {
       const p1Y = eY - 95;
       phases.push(
         pushClimbPhase(
-          `1/5: Approach (${Math.round(stepH)}mm step)`,
+          `1/6: Approach (${Math.round(stepH)}mm step)`,
           { x: cx, y: p1Y, z: 32, pitch: 0, roll: 0 },
           [
             { x: cx - 90, y: p1Y + 90, z: 0, arc: 22 },
@@ -1669,74 +1670,98 @@ export class HexapodSimulator {
       // Phase 2: Rear back (pitch nose UP ~38 deg) & hook Front legs (L1, L4) onto top of 10cm ledge
       const p2Y = eY - 72;
       const p2Z = Math.max(46, stepH * 0.62);
+      const frontLandY = eY + 34;
+      const midAnchorY = p2Y - 5;
+      const rearAnchorY = p2Y - 82;
       phases.push(
         pushClimbPhase(
-          `2/5: Rear Back (${Math.round(pitchRad * RAD2DEG)}°) & Hook L1/L4`,
+          `2/6: Rear Back (${Math.round(pitchRad * RAD2DEG)}°) & Hook L1/L4`,
           { x: cx, y: p2Y, z: p2Z, pitch: pitchRad, roll: 0 },
           [
-            { x: cx - 86, y: eY + 34, z: stepH, arc: 30 }, // L1 reaches over lip & lands on step!
-            { x: cx - 128, y: p2Y - 5, z: 0, arc: 0 },      // L2 stabilizes laterally
-            { x: cx - 86, y: p2Y - 82, z: 0, arc: 0 },      // L3 squats/anchors rear
-            { x: cx + 86, y: eY + 34, z: stepH, arc: 30 },  // L4 reaches over lip & lands on step!
-            { x: cx + 128, y: p2Y - 5, z: 0, arc: 0 },      // L5 stabilizes laterally
-            { x: cx + 86, y: p2Y - 82, z: 0, arc: 0 },      // L6 squats/anchors rear
+            { x: cx - 86, y: frontLandY, z: stepH, arc: 30 }, // L1 reaches over lip & lands on step
+            { x: cx - 128, y: midAnchorY, z: 0, arc: 0 },     // L2 stabilizes laterally
+            { x: cx - 86, y: rearAnchorY, z: 0, arc: 0 },     // L3 squats/anchors rear
+            { x: cx + 86, y: frontLandY, z: stepH, arc: 30 }, // L4 reaches over lip & lands on step
+            { x: cx + 128, y: midAnchorY, z: 0, arc: 0 },     // L5 stabilizes laterally
+            { x: cx + 86, y: rearAnchorY, z: 0, arc: 0 },     // L6 squats/anchors rear
           ],
           36
         )
       );
 
       // Phase 3: Rear legs (L3, L6) push & Front legs (L1, L4) haul chassis up & over the edge
-      const p3Y = eY - 12;
-      const p3Z = stepH + 10;
+      // All 6 planted feet stay anchored at their Phase 2 world coordinates (no planted-foot sliding).
+      const p3Y = eY - 34;
+      const p3Z = Math.min(stepH - 22, 76);
       phases.push(
         pushClimbPhase(
-          "3/5: Push Rear (L3/L6) & Haul Up",
-          { x: cx, y: p3Y, z: p3Z, pitch: pitchRad * 0.65, roll: 0 },
+          "3/6: Push Rear (L3/L6) & Haul Up",
+          { x: cx, y: p3Y, z: p3Z, pitch: pitchRad * 0.72, roll: 0 },
           [
-            { x: cx - 86, y: eY + 62, z: stepH, arc: 0 },
-            { x: cx - 126, y: eY - 38, z: 0, arc: 0 },
-            { x: cx - 86, y: eY - 96, z: 0, arc: 0 },
-            { x: cx + 86, y: eY + 62, z: stepH, arc: 0 },
-            { x: cx + 126, y: eY - 38, z: 0, arc: 0 },
-            { x: cx + 86, y: eY - 96, z: 0, arc: 0 },
+            { x: cx - 86, y: frontLandY, z: stepH, arc: 0 },
+            { x: cx - 128, y: midAnchorY, z: 0, arc: 0 },
+            { x: cx - 86, y: rearAnchorY, z: 0, arc: 0 },
+            { x: cx + 86, y: frontLandY, z: stepH, arc: 0 },
+            { x: cx + 128, y: midAnchorY, z: 0, arc: 0 },
+            { x: cx + 86, y: rearAnchorY, z: 0, arc: 0 },
           ],
           32
         )
       );
 
-      // Phase 4: Advance Middle stabilizing legs (L2 then L5) onto the 10cm ledge (Wave-style)
-      const p4Y = eY + 38;
-      const p4Z = stepH + 22;
+      // Phase 4a: Sequential Wave-style middle-leg lift — L2 alone onto ledge while L5 stays planted
+      const p4aY = eY - 18;
+      const p4aZ = Math.min(stepH - 20, 78);
+      const midLandY = eY + 26;
       phases.push(
         pushClimbPhase(
-          "4/5: Step Middle Legs (L2/L5) Up",
-          { x: cx, y: p4Y, z: p4Z, pitch: pitchRad * 0.28, roll: 0 },
+          "4/6: Step Middle L2 onto Ledge",
+          { x: cx, y: p4aY, z: p4aZ, pitch: pitchRad * 0.52, roll: 0 },
           [
-            { x: cx - 90, y: p4Y + 86, z: stepH, arc: 0 },
-            { x: cx - 124, y: eY + 32, z: stepH, arc: 32 }, // L2 lifts onto ledge
-            { x: cx - 88, y: eY - 58, z: hMid * 0.2, arc: 0 },
-            { x: cx + 90, y: p4Y + 86, z: stepH, arc: 0 },
-            { x: cx + 124, y: eY + 32, z: stepH, arc: 32 }, // L5 lifts onto ledge
-            { x: cx + 88, y: eY - 58, z: hMid * 0.2, arc: 0 },
+            { x: cx - 86, y: frontLandY, z: stepH, arc: 0 },
+            { x: cx - 124, y: midLandY, z: stepH, arc: 34 },  // L2 lifts alone onto ledge
+            { x: cx - 86, y: rearAnchorY, z: 0, arc: 0 },
+            { x: cx + 86, y: frontLandY, z: stepH, arc: 0 },
+            { x: cx + 128, y: midAnchorY, z: 0, arc: 0 },     // L5 remains planted on floor
+            { x: cx + 86, y: rearAnchorY, z: 0, arc: 0 },
           ],
-          34
+          24
         )
       );
 
-      // Phase 5: Pull Rear legs (L3, L6) onto the 10cm step & level chassis (pitch -> 0°)
+      // Phase 4b: Sequential Wave-style middle-leg lift — L5 alone onto ledge while L2 is planted
+      const p4bY = eY + 26;
+      const p4bZ = stepH + 18;
+      phases.push(
+        pushClimbPhase(
+          "5/6: Step Middle L5 onto Ledge",
+          { x: cx, y: p4bY, z: p4bZ, pitch: pitchRad * 0.28, roll: 0 },
+          [
+            { x: cx - 86, y: frontLandY, z: stepH, arc: 0 },
+            { x: cx - 124, y: midLandY, z: stepH, arc: 0 },   // L2 stays planted on ledge
+            { x: cx - 86, y: rearAnchorY, z: 0, arc: 0 },
+            { x: cx + 86, y: frontLandY, z: stepH, arc: 0 },
+            { x: cx + 124, y: midLandY, z: stepH, arc: 34 },  // L5 lifts alone onto ledge
+            { x: cx + 86, y: rearAnchorY, z: 0, arc: 0 },
+          ],
+          24
+        )
+      );
+
+      // Phase 6: Advance front legs cleanly with lift arc & pull rear legs (L3, L6) onto the 10cm step
       const p5Y = eY + 125;
       const p5Z = stepH + this.bodyLift;
       phases.push(
         pushClimbPhase(
-          "5/5: Pull Rear (L3/L6) & Level Out",
+          "6/6: Pull Rear (L3/L6) & Level Out",
           { x: cx, y: p5Y, z: p5Z, pitch: 0, roll: 0 },
           [
-            { x: cx - 92, y: p5Y + 106, z: stepH, arc: 0 },
-            { x: cx - 129, y: p5Y, z: stepH, arc: 0 },
-            { x: cx - 92, y: p5Y - 106, z: stepH, arc: 34 }, // L3 climbs onto step!
-            { x: cx + 92, y: p5Y + 106, z: stepH, arc: 0 },
-            { x: cx + 129, y: p5Y, z: stepH, arc: 0 },
-            { x: cx + 92, y: p5Y - 106, z: stepH, arc: 34 }, // L6 climbs onto step!
+            { x: cx - 92, y: p5Y + 106, z: stepH, arc: 22 },  // L1 steps forward cleanly
+            { x: cx - 129, y: p5Y, z: stepH, arc: 20 },       // L2 steps forward cleanly
+            { x: cx - 92, y: p5Y - 106, z: stepH, arc: 36 },  // L3 climbs onto step
+            { x: cx + 92, y: p5Y + 106, z: stepH, arc: 22 },  // L4 steps forward cleanly
+            { x: cx + 129, y: p5Y, z: stepH, arc: 20 },       // L5 steps forward cleanly
+            { x: cx + 92, y: p5Y - 106, z: stepH, arc: 36 },  // L6 climbs onto step
           ],
           36
         )
@@ -1760,20 +1785,67 @@ export class HexapodSimulator {
   _updateWorldPose(isInit) {
     if (this._climbStepActive) {
       // During explicit world-coordinated climbStep phases, keep the commanded world pose
-      // and update virtual terrain heights & foot switch state directly.
+      // while still running real obstacle collision & belly-clearance checks (no blind zeroing).
       const currBody = this.robot.legs.map((l) => l.pointNow.clone());
+      const clippedLegs = [false, false, false, false, false, false];
+      const clippedIdSet = new Set();
+      let bellyClipped = false;
       let maxT = 0;
       const grounded = [];
+
       for (let i = 0; i < 6; i++) {
+        const leg = this.robot.legs[i];
         const wp = this.bodyToWorld(currBody[i]);
         const tz = this.getTerrainHeightAt(wp.x, wp.y);
         this._legTerrainZ[i] = tz;
         if (tz > maxT) maxT = tz;
         grounded.push(Math.abs(wp.z - tz) <= 6.0);
+
+        if (this.obstacles.length > 0) {
+          const geom = leg.getJointPositions();
+          const wpKnee = this.bodyToWorld(geom.p2);
+          const check = this._resolveLegSegmentAgainstObstacles(
+            wpKnee,
+            wp,
+            this._prevFootWorld[i],
+            4.0
+          );
+          if (check.hit && !check.topOnly) {
+            clippedLegs[i] = true;
+            for (const id of check.obsIds) clippedIdSet.add(id);
+          }
+        }
       }
-      this.obstacleStats.clippedLegs = [false, false, false, false, false, false];
-      this.obstacleStats.clippedIds = [];
-      this.obstacleStats.bellyClipped = false;
+
+      if (this.obstacles.length > 0) {
+        const bellyOffsets = [
+          new Point(0, 0, -10),
+          new Point(0, 48, -10),
+          new Point(0, -48, -10),
+          new Point(32, 0, -10),
+          new Point(-32, 0, -10),
+        ];
+        for (const bp of bellyOffsets) {
+          const wb = this.bodyToWorld(bp);
+          for (const obs of this.obstacles) {
+            if (
+              wb.x > obs.xMin &&
+              wb.x < obs.xMax &&
+              wb.y > obs.yMin &&
+              wb.y < obs.yMax &&
+              wb.z < obs.height - 1.0
+            ) {
+              bellyClipped = true;
+              clippedIdSet.add(obs.id);
+            }
+          }
+        }
+      }
+
+      this._prevClippedLegs = clippedLegs;
+      this.obstacleStats.clippedLegs = clippedLegs;
+      this.obstacleStats.clippedIds = [...clippedIdSet];
+      this.obstacleStats.bellyClipped = bellyClipped;
       this.obstacleStats.maxTerrainZ = maxT;
       this._prevFootBody = currBody;
       this._prevFootWorld = currBody.map((p) => this.bodyToWorld(p));

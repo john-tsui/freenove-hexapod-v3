@@ -68,19 +68,27 @@ public:
   volatile float railLeftVoltage;
   volatile float railRightVoltage;
   volatile byte railFault;
+  volatile bool railProtectSleep;
   volatile bool powerGroupState;
+  volatile bool sleepCut;
 
   void Update();
+  void SetSleepCut(bool sleep);
 
 private:
   const int samplingPin = A7;
+  // WARNING: A12 (U3) and A11 (U4) connect directly to the TD1583 FB pins
+  // (6.2k/2k divider). NEVER set these pins to OUTPUT or INPUT_PULLUP —
+  // pulling FB low would drive the 5V servo rail straight to VDC (~8.4V)!
   const int railLeftPin = A12;
   const int railRightPin = A11;
   float adcReference;
   float samplingProportion;
+  byte adcChannelIndex = 0;
   unsigned int railLeftSagTicks = 0;
   unsigned int railRightSagTicks = 0;
-  bool railSampleInit = false;
+  bool railLeftInit = false;
+  bool railRightInit = false;
   static const int samplingSize = 25;
   float samplingData[samplingSize];
   int samplingDataCounter = 0;
@@ -135,6 +143,8 @@ public:
   void SetOffsetEnableState(bool state);
 
   void RotateToDirectly(float jointAngle);
+  void Detach();
+  void Reattach();
 
   float GetJointAngle(float servoAngle);
 
@@ -182,6 +192,8 @@ public:
 
   void MoveToDirectly(Point point);
   void MoveToDirectlyRelatively(Point point);
+  void DetachServos();
+  void ReattachServos();
 
   volatile bool isBusy = false;
 
@@ -214,6 +226,8 @@ public:
   void CalibrateServos();
   void CalibrateVerify();
   void BootState();
+  void SleepServos();
+  void WakeServos();
 
   void MoveTo(RobotLegsPoints points);
   void MoveTo(RobotLegsPoints points, float speed);
