@@ -52,7 +52,7 @@ P3 (SDA=20, SCL=21, 5V) ──┬── 0x48: ADS7830 #1 (5V — 6× FSR foot pr
 ---
 
 ## 3. Mechanical & Servo Upgrades (for 10 cm Step Climbing)
-- **High-grip silicone / rubber foot caps** *(highest priority)*: Prevents smooth acrylic foot tips from slipping off step lips or sliding on floors during pull-up.
+- **High-grip silicone / rubber foot caps** *(Purchased — **Champion Vacuum Connector Caps 5 mm, `CVC46`**)*: Prevents smooth acrylic foot tips from slipping off step lips or sliding on floors during pull-up.
 - **Stronger femur servos**: Current V3 servos have metal gear teeth on plastic gear axles/cases. Upgrading the **6 weight-bearing femur servos** (`Servo2, 5, 8, 11, 14, 17`) to higher-torque metal-gear micro servos (e.g., **MG92B** ~3.5 kg·cm, **EMAX ES08MD II** ~2.4 kg·cm, or **4-wire feedback micro servos**) provides the pull-up margin for a 10 cm rear-back climb.
   - *Spline compatibility*: Stock Freenove V3 servos use the **EMAX `ES08` micro spline (~4.0 mm / 15T)**—so **`EMAX ES08MD II`** is a direct horn drop-in, whereas **`MG90S` / `MG92B` / MG90-style 4-wire servos** use a larger **~4.8–5.0 mm (20T) spline** and require adapting their included horns to the acrylic leg brackets.
   - *Note*: Digital 3-wire servos (`ES08MD II`) do **not** provide position feedback back to the Mega; only 4-wire analog-feedback or smart serial bus servos do.

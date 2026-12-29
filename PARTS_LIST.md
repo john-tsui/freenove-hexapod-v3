@@ -47,7 +47,7 @@ Shopping list for the upgrades described in [UPGRADE_PLAN.md](./UPGRADE_PLAN.md)
 
 | Qty | Item | Purpose | Est. Price (AUD) | Links |
 | :---: | :--- | :--- | :---: | :--- |
-| 1 pack | **Silicone / Rubber End Caps (4 mm or 5 mm ID)** | High-grip foot tips so acrylic legs don't slip off step lips | \$3 – \$6 | [Amazon AU](https://www.amazon.com.au/s?k=4mm+silicone+rubber+end+caps) · [AliExpress](https://www.aliexpress.com/w/wholesale-4mm-silicone-rubber-end-caps.html) |
+| 1 pack | **Champion Vacuum Connector Caps 5 mm (`CVC46`)** *(Purchased)* | High-grip rubber foot tips so acrylic legs don't slip on floors or step lips | Purchased | — |
 | 6 | **High-Torque Metal-Gear Micro Servos (femurs)** *(if not using 4-wire servos)* | **`EMAX ES08MD II`** (~2.4 kg·cm, **direct spline match** for V3 horns) or **`MG92B`** (~3.5 kg·cm, **different 20T spline** & 31 mm depth — requires adapting included horns & checking cutout) | \$20 – \$24 ea *(AU RC)*<br>\$12 – \$16 ea *(AliExpress)* | [Mantis FPV (ES08MD II)](https://mantisfpv.com.au/search?q=ES08MD) · [Phaser FPV (ES08MD II)](https://www.phaserfpv.com.au/search?q=ES08MD) · [Aussie Aero Works (MG92B)](https://aussieaeroworks.com.au/search?q=MG92B) · [Amazon AU](https://www.amazon.com.au/s?k=TowerPro+MG92B+servo) |
 | 1 pack | **2.54 mm Female-to-Female DuPont Jumper Wires** + **M2/M2.5 Nylon Standoffs** | Clean wiring to `P3` and mounting the camera/ToF head | \$5 – \$10 | [Core Electronics](https://core-electronics.com.au/search/?q=jumper+wires+female+female) · [Jaycar](https://www.jaycar.com.au/search?text=jumper+leads+socket+to+socket) |
 
