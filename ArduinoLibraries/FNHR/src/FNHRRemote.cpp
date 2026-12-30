@@ -22,7 +22,7 @@ void FNHRRemote::Start()
   lastS2Value = digitalRead(s2Pin);
   lastS3Value = digitalRead(s3Pin);
   gaitSyncBurst = 10;
-//  Serial.begin(115200); // For debugging.
+  Serial.begin(115200);
 }
 
 void FNHRRemote::StartPins()
@@ -51,8 +51,57 @@ void FNHRRemote::StartRF24()
   rf24.stopListening();
 }
 
+bool FNHRRemote::PollUsbDongle()
+{
+  bool handledFrame = false;
+  while (Serial.available() > 0)
+  {
+    byte inByte = Serial.read();
+    if (inByte == Orders::transStart)
+      serialInDataCounter = 0;
+    if (serialInDataCounter < outDataSize)
+      serialInData[serialInDataCounter++] = inByte;
+    else
+      serialInDataCounter = 0;
+
+    if (inByte == Orders::transEnd && serialInDataCounter >= 3 && serialInData[0] == Orders::transStart)
+    {
+      handledFrame = true;
+      usbDongleActiveUntilMillis = millis() + usbDongleHoldMs;
+      bool ack = false;
+      if (rf24.isChipConnected())
+      {
+        if (!rf24ChipInitialized)
+        {
+          StartRF24();
+          rf24ChipInitialized = true;
+        }
+        ack = rf24.write(serialInData, serialInDataCounter);
+        digitalWrite(led3Pin, ack ? HIGH : LOW);
+        lastRf24Connected = ack;
+      }
+      else
+      {
+        digitalWrite(led3Pin, LOW);
+        lastRf24Connected = false;
+        rf24ChipInitialized = false;
+      }
+      byte resp[3] = { Orders::transStart, (byte)(ack ? Orders::echo : Orders::requestEcho), Orders::transEnd };
+      Serial.write(resp, 3);
+      serialInDataCounter = 0;
+    }
+  }
+  return handledFrame;
+}
+
 void FNHRRemote::Update()
 {
+  // If a PC / Note 9 is streaming Freenove frames over USB, act as a low-latency
+  // USB-to-nRF24L01+ radio dongle and pause local joystick polling until idle.
+  PollUsbDongle();
+  if ((long)(usbDongleActiveUntilMillis - millis()) > 0)
+    return;
+
   int pot1Value = analogRead(pot1Pin);
   int pot2Value = analogRead(pot2Pin);
   int joystickXValue = analogRead(joystickXPin);
@@ -185,19 +234,30 @@ void FNHRRemote::Update()
   }
   else if (!s3Value)
   {
-    rf24OutData[rf24OutDataCounter++] = Orders::requestTwistBody;
-
-    rf24OutData[rf24OutDataCounter++] = 0 + 64;
-    rf24OutData[rf24OutDataCounter++] = 0 + 64;
-    rf24OutData[rf24OutDataCounter++] = map(pot2Value, 0, 1023, 0, 45) + 64;
-
-    float x = map(joystickYValue, 0, 1023, 10, -10);
-    float y = map(joystickXValue, 0, 1023, -10, 10);
-    float z = map(pot1Value, 0, 1023, 10, -10);
-
-    rf24OutData[rf24OutDataCounter++] = x + 64;
-    rf24OutData[rf24OutDataCounter++] = y + 64;
-    rf24OutData[rf24OutDataCounter++] = z + 64;
+    // S3 ON (with S1 OFF, S2 OFF) -> Interactive Climbing Mode:
+    //   Pull stick BACK  -> rear legs face back, body shifts back, angle tail down & raise front 2 legs
+    //   Push stick FWD   -> shift body forward, plant front 2 legs down, push forward & up
+    //   Joystick click   -> smoothly re-center all 6 legs
+    int yCmd = map(joystickYValue, 0, 1023, 60, -60);
+    if (singleClickTriggered)
+    {
+      rf24OutData[rf24OutDataCounter++] = Orders::requestClimbPose;
+      rf24OutData[rf24OutDataCounter++] = 64;
+    }
+    else if (yCmd < -20)
+    {
+      rf24OutData[rf24OutDataCounter++] = Orders::requestClimbPose;
+      rf24OutData[rf24OutDataCounter++] = 64 - 1;
+    }
+    else if (yCmd > 20)
+    {
+      rf24OutData[rf24OutDataCounter++] = Orders::requestClimbPose;
+      rf24OutData[rf24OutDataCounter++] = 64 + 1;
+    }
+    else
+    {
+      rf24OutData[rf24OutDataCounter++] = Orders::requestEcho;
+    }
   }
   else
     rf24OutData[rf24OutDataCounter++] = Orders::requestEcho;

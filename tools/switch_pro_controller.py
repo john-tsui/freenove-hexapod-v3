@@ -8,6 +8,7 @@ TCP port 65535 (real robot on NERV Wi-Fi, SoftAP 192.168.4.1, or 3D emulator).
 
 Usage:
     python tools/switch_pro_controller.py                     # Auto-discover robot on LAN
+    python tools/switch_pro_controller.py --serial COM4       # Use Freenove Remote as RF24 USB dongle
     python tools/switch_pro_controller.py --host 127.0.0.1    # Connect to 3D emulator
     python tools/switch_pro_controller.py --host 192.168.4.1  # Connect to robot SoftAP
 """
@@ -49,6 +50,7 @@ REQ_SWITCH_MODE = 96
 REQ_CRAWL = 110
 REQ_CHANGE_BODY_HEIGHT = 112
 REQ_TWIST_BODY = 118
+REQ_CLIMB_POSE = 120
 
 HEXAPOD_PORT = 65535
 ROBOT_STATES = {0: "Install", 1: "Calibrate", 2: "Boot", 3: "Action"}
@@ -102,13 +104,187 @@ def discover_hexapod() -> str | None:
     return None
 
 
+class _DCB(ctypes.Structure):
+    _fields_ = [
+        ("DCBlength", wintypes.DWORD),
+        ("BaudRate", wintypes.DWORD),
+        ("fFlags", wintypes.DWORD),
+        ("wReserved", wintypes.WORD),
+        ("XonLim", wintypes.WORD),
+        ("XoffLim", wintypes.WORD),
+        ("ByteSize", wintypes.BYTE),
+        ("Parity", wintypes.BYTE),
+        ("StopBits", wintypes.BYTE),
+        ("XonChar", ctypes.c_char),
+        ("XoffChar", ctypes.c_char),
+        ("ErrorChar", ctypes.c_char),
+        ("EofChar", ctypes.c_char),
+        ("EvtChar", ctypes.c_char),
+        ("wReserved1", wintypes.WORD),
+    ]
+
+
+class _COMMTIMEOUTS(ctypes.Structure):
+    _fields_ = [
+        ("ReadIntervalTimeout", wintypes.DWORD),
+        ("ReadTotalTimeoutMultiplier", wintypes.DWORD),
+        ("ReadTotalTimeoutConstant", wintypes.DWORD),
+        ("WriteTotalTimeoutMultiplier", wintypes.DWORD),
+        ("WriteTotalTimeoutConstant", wintypes.DWORD),
+    ]
+
+
+class WinSerialPort:
+    """Zero-dependency Windows COM port wrapper via kernel32.dll (falls back to pyserial on POSIX)."""
+
+    def __init__(self, port: str, baud: int = 115200) -> None:
+        self.port = port.upper()
+        self.baud = baud
+        self._handle = None
+        self._pyser = None
+        if os.name == "nt":
+            k32 = ctypes.windll.kernel32
+            dev = f"\\\\.\\{self.port}"
+            h = k32.CreateFileW(dev, 0xC0000000, 0, None, 3, 0, None)
+            if h == wintypes.HANDLE(-1).value or h == -1:
+                raise OSError(f"Cannot open {self.port} (err={ctypes.GetLastError()})")
+            try:
+                dcb = _DCB()
+                dcb.DCBlength = ctypes.sizeof(_DCB)
+                if not k32.GetCommState(h, ctypes.byref(dcb)):
+                    raise OSError(f"GetCommState failed ({ctypes.GetLastError()})")
+                dcb.BaudRate = baud
+                dcb.ByteSize = 8
+                dcb.Parity = 0
+                dcb.StopBits = 0
+                dcb.fFlags = 0x0001  # fBinary=1, DTR/RTS off
+                if not k32.SetCommState(h, ctypes.byref(dcb)):
+                    raise OSError(f"SetCommState failed ({ctypes.GetLastError()})")
+                to = _COMMTIMEOUTS(10, 0, 35, 0, 100)
+                k32.SetCommTimeouts(h, ctypes.byref(to))
+                k32.PurgeComm(h, 0x000F)
+                self._handle = h
+            except Exception:
+                k32.CloseHandle(h)
+                raise
+        else:
+            import serial  # type: ignore
+            self._pyser = serial.Serial(port, baud, timeout=0.035)
+
+    def write(self, data: bytes) -> None:
+        if self._pyser is not None:
+            self._pyser.write(data)
+            return
+        k32 = ctypes.windll.kernel32
+        written = wintypes.DWORD(0)
+        if not k32.WriteFile(self._handle, data, len(data), ctypes.byref(written), None):
+            raise OSError(f"WriteFile failed ({ctypes.GetLastError()})")
+
+    def read(self, n: int = 32) -> bytes:
+        if self._pyser is not None:
+            return self._pyser.read(n)
+        k32 = ctypes.windll.kernel32
+        buf = ctypes.create_string_buffer(n)
+        got = wintypes.DWORD(0)
+        if not k32.ReadFile(self._handle, buf, n, ctypes.byref(got), None):
+            raise OSError(f"ReadFile failed ({ctypes.GetLastError()})")
+        return buf.raw[: got.value]
+
+    def close(self) -> None:
+        if self._pyser is not None:
+            try:
+                self._pyser.close()
+            except Exception:
+                pass
+            self._pyser = None
+        elif self._handle is not None:
+            ctypes.windll.kernel32.CloseHandle(self._handle)
+            self._handle = None
+
+
+def list_serial_ports() -> list[str]:
+    """List available serial COM ports with zero external dependencies."""
+    ports: list[str] = []
+    if os.name == "nt":
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DEVICEMAP\SERIALCOMM") as key:
+                idx = 0
+                while True:
+                    try:
+                        _, val, _ = winreg.EnumValue(key, idx)
+                        if isinstance(val, str) and val.upper().startswith("COM"):
+                            ports.append(val.upper())
+                        idx += 1
+                    except OSError:
+                        break
+        except OSError:
+            pass
+    else:
+        for p in Path("/dev").glob("ttyUSB*"):
+            ports.append(str(p))
+        for p in Path("/dev").glob("ttyACM*"):
+            ports.append(str(p))
+    return sorted(set(ports), key=lambda p: (len(p), p))
+
+
+def discover_rf24_dongle(client: HexapodClient | None = None) -> tuple[str | None, bool, list[str]]:
+    """Probe COM ports for a Freenove Remote running the USB-to-RF24 dongle bridge."""
+    if client is not None:
+        with client.lock:
+            if client.ser is not None:
+                client._close_locked()
+
+    ports = list_serial_ports()
+    fallback_port: str | None = None
+    echo_req = bytes([TRANS_START, REQ_ECHO, TRANS_END])
+    ack_ok = bytes([TRANS_START, RESP_ECHO, TRANS_END])
+    ack_no = bytes([TRANS_START, REQ_ECHO, TRANS_END])
+
+    for port in ports:
+        ser: WinSerialPort | None = None
+        try:
+            ser = WinSerialPort(port, 115200)
+            time.sleep(1.8)  # Arduino Uno bootloader window
+            for _ in range(3):
+                ser.write(echo_req)
+                resp = ser.read(16)
+                if ack_ok in resp:
+                    return port, True, ports
+                if ack_no in resp:
+                    fallback_port = fallback_port or port
+                    break
+                time.sleep(0.05)
+        except OSError:
+            continue
+        finally:
+            if ser is not None:
+                ser.close()
+
+    return fallback_port, False, ports
+
+
+def parse_rf24_port(host: str | None) -> str | None:
+    if not host:
+        return None
+    h = host.strip().upper()
+    if h.startswith("RF24:"):
+        p = h.split(":", 1)[1].strip()
+        return p or None
+    if h.startswith("COM") and h[3:].isdigit():
+        return h
+    return None
+
+
 class HexapodClient:
-    """Thread-safe persistent TCP client for the Freenove Hexapod V3."""
+    """Thread-safe persistent TCP or RF24 USB-Dongle client for the Freenove Hexapod V3."""
 
     def __init__(self, host: str | None) -> None:
         self.lock = threading.Lock()
         self.host: str | None = host
         self.sock: socket.socket | None = None
+        self.ser: WinSerialPort | None = None
+        self.rf24_ack = False
         self.connected = False
         self.busy = False
         self.busy_since = 0.0
@@ -176,15 +352,31 @@ class HexapodClient:
             except OSError:
                 pass
             self.sock = None
+        if self.ser is not None:
+            self.ser.close()
+            self.ser = None
+        self.rf24_ack = False
         self.connected = False
         self.busy = False
         self.rx_buf.clear()
 
     def _ensure_connected_locked(self) -> bool:
-        if self.connected and self.sock is not None:
+        if self.connected and (self.sock is not None or self.ser is not None):
             return True
         if not self.host:
             return False
+        com_port = parse_rf24_port(self.host)
+        if com_port:
+            try:
+                self.ser = WinSerialPort(com_port, 115200)
+                time.sleep(1.8)  # Wait for Arduino Uno bootloader on initial COM open
+                self.connected = True
+                self.busy = False
+                self.last_error = ""
+                return True
+            except OSError as exc:
+                self.last_error = str(exc)
+                return False
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(1.5)
         try:
@@ -199,6 +391,26 @@ class HexapodClient:
         except OSError as exc:
             s.close()
             self.last_error = str(exc)
+            return False
+
+    def _rf24_tx_locked(self, frame: bytes) -> bool:
+        if self.ser is None:
+            return False
+        try:
+            self.ser.write(frame)
+            resp = self.ser.read(8)
+            if bytes([TRANS_START, RESP_ECHO, TRANS_END]) in resp:
+                self.rf24_ack = True
+            elif bytes([TRANS_START, REQ_ECHO, TRANS_END]) in resp:
+                self.rf24_ack = False
+            self.telemetry["powerOn"] = self.rf24_ack
+            self.telemetry["state"] = "RF24 Link" if self.rf24_ack else "No RF24 ACK"
+            self.telemetry["mode"] = "2.4GHz" if self.rf24_ack else "--"
+            self.telemetry["updatedAt"] = time.time()
+            return True
+        except OSError as exc:
+            self.last_error = str(exc)
+            self._close_locked()
             return False
 
     def _parse_frames_locked(self) -> None:
@@ -243,6 +455,26 @@ class HexapodClient:
                 if not self.connected:
                     self._ensure_connected_locked()
                 sock = self.sock
+                ser = self.ser
+
+            if ser is not None:
+                now = time.monotonic()
+                with self.lock:
+                    if self.ser is ser:
+                        if self.stick_active and (now - self.stick_updated_at) <= 0.35:
+                            x, y, ang = self.stick_target
+                            if self._rf24_tx_locked(bytes([TRANS_START, REQ_CRAWL, 64 + x, 64 + y, 64 + ang, TRANS_END])):
+                                self._record_cmd_locked({"type": "crawl", "x": x, "y": y, "angle": ang})
+                            last_poll = now
+                        else:
+                            if self.stick_active:
+                                self.stick_active = False
+                                self._rf24_tx_locked(bytes([TRANS_START, REQ_CRAWL, 64, 64, 64, TRANS_END]))
+                            if (now - last_poll) >= 0.6:
+                                self._rf24_tx_locked(bytes([TRANS_START, REQ_ECHO, TRANS_END]))
+                                last_poll = now
+                time.sleep(0.045)
+                continue
 
             if sock is None:
                 time.sleep(0.2)
@@ -325,7 +557,14 @@ class HexapodClient:
                 self.stick_target = (x, y, angle)
                 self.stick_updated_at = time.monotonic()
                 self.stick_active = (x != 0 or y != 0 or angle != 0)
-                if not self._ensure_connected_locked() or self.sock is None:
+                if not self._ensure_connected_locked():
+                    return {"ok": False, "error": self.last_error or "Not connected"}
+                if self.ser is not None:
+                    ok = self._rf24_tx_locked(bytes([TRANS_START, REQ_CRAWL, 64 + x, 64 + y, 64 + angle, TRANS_END]))
+                    if ok:
+                        self._record_cmd_locked({"type": "crawl", "x": x, "y": y, "angle": angle})
+                    return {"ok": ok, "rf24Ack": self.rf24_ack, "error": self.last_error}
+                if self.sock is None:
                     return {"ok": False, "error": self.last_error or "Not connected"}
                 if not self.busy and self.stick_active:
                     try:
@@ -339,8 +578,10 @@ class HexapodClient:
                         return {"ok": False, "error": str(exc)}
                 return {"ok": True, "busy": self.busy}
         elif ctype == "height":
-            h = clamp_int(cmd.get("height", 25), 0, 45)
-            frame = bytes([TRANS_START, REQ_CHANGE_BODY_HEIGHT, 64 + h, TRANS_END])
+            # Firmware ChangeBodyHeight(extra) computes bodyLift = defaultBodyLift (25) + extra (0..35)
+            h = clamp_int(cmd.get("height", 25), 25, 60)
+            extra = clamp_int(h - 25, 0, 35)
+            frame = bytes([TRANS_START, REQ_CHANGE_BODY_HEIGHT, 64 + extra, TRANS_END])
         elif ctype == "twist":
             xm = clamp_int(cmd.get("xm", 0), -30, 30)
             ym = clamp_int(cmd.get("ym", 0), -30, 30)
@@ -354,6 +595,9 @@ class HexapodClient:
                 64 + xr, 64 + yr, 64 + zr,
                 TRANS_END,
             ])
+        elif ctype == "climb":
+            d = clamp_int(cmd.get("dir", 0), -1, 1)
+            frame = bytes([TRANS_START, REQ_CLIMB_POSE, 64 + d, TRANS_END])
         elif ctype == "gait":
             g = clamp_int(cmd.get("group", 1), 1, 3)
             self.gait = g
@@ -371,7 +615,14 @@ class HexapodClient:
             return {"ok": False, "error": f"Unknown command type: {ctype}"}
 
         with self.lock:
-            if not self._ensure_connected_locked() or self.sock is None:
+            if not self._ensure_connected_locked():
+                return {"ok": False, "error": self.last_error or "Not connected"}
+            if self.ser is not None:
+                ok = self._rf24_tx_locked(frame)
+                if ok:
+                    self._record_cmd_locked(cmd)
+                return {"ok": ok, "rf24Ack": self.rf24_ack, "error": self.last_error}
+            if self.sock is None:
                 return {"ok": False, "error": self.last_error or "Not connected"}
             if blocking and self.busy:
                 return {"ok": True, "skipped": True, "busy": True}
@@ -389,12 +640,14 @@ class HexapodClient:
 
     def status(self) -> dict:
         with self.lock:
+            is_rf24 = self.ser is not None
             return {
                 "host": self.host,
-                "connected": self.connected,
+                "transport": "rf24" if is_rf24 else "tcp",
+                "connected": (self.connected and self.rf24_ack) if is_rf24 else self.connected,
                 "busy": self.busy,
                 "gait": self.gait,
-                "error": self.last_error,
+                "error": ("" if self.rf24_ack else (self.last_error or "RF24 dongle open — waiting for robot ACK")) if is_rf24 else self.last_error,
                 "telemetry": self.telemetry,
                 "cmdLog": list(self.cmd_log),
             }
@@ -433,6 +686,7 @@ class NativeWindowsGamepad:
         self.target_height = 25
         self.invert: dict[str, bool] = {"lx": False, "ly": False, "rx": False, "ry": False}
         self._stop = False
+        self._force_rescan = False
         self._prev_btns = 0
         self._prev_pov = 65535
         self._last_cmd = 0.0
@@ -575,31 +829,36 @@ class NativeWindowsGamepad:
                     try:
                         attr = _HIDD_ATTR(Size=ctypes.sizeof(_HIDD_ATTR))
                         if hid.HidD_GetAttributes(handle, ctypes.byref(attr)) and attr.VendorID == 0x057E and attr.ProductID == 0x2009:
-                            # Report 0x01: neutral rumble (8 bytes) + subcmd 0x30 (Set Player LEDs) + 0x01 (LED 1 ON)
-                            pkt = bytearray(49)
-                            pkt[0] = 0x01
-                            pkt[1] = 0x00
-                            pkt[2:10] = bytes([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40])
-                            pkt[10] = 0x30
-                            pkt[11] = 0x01
-                            written = wintypes.DWORD()
-                            raw = (ctypes.c_ubyte * len(pkt)).from_buffer(pkt)
-                            ev = k32.CreateEventW(None, True, False, None)
-                            ov = _OVERLAPPED(hEvent=ev)
-                            try:
-                                ok = k32.WriteFile(handle, raw, len(pkt), ctypes.byref(written), ctypes.byref(ov))
-                                if not ok:
-                                    err = k32.GetLastError()
-                                    if err == 997:  # ERROR_IO_PENDING
-                                        if k32.WaitForSingleObject(ev, 400) == 0:
-                                            locked = True
-                                        else:
-                                            k32.CancelIo(handle)
-                                else:
-                                    locked = True
-                            finally:
-                                if ev:
-                                    k32.CloseHandle(ev)
+                            # Send standard report mode (0x03 0x30) then Set Player 1 LED (0x30 0x01)
+                            # with incrementing 4-bit packet counters so Switch Pro wakes & locks P1.
+                            rumble = bytes([0x00, 0x01, 0x40, 0x40, 0x00, 0x01, 0x40, 0x40])
+                            cmds = [(0, 0x03, 0x30), (1, 0x30, 0x01)]
+                            for seq, subcmd, arg in cmds:
+                                pkt = bytearray(49)
+                                pkt[0] = 0x01
+                                pkt[1] = seq & 0x0F
+                                pkt[2:10] = rumble
+                                pkt[10] = subcmd
+                                pkt[11] = arg
+                                written = wintypes.DWORD()
+                                raw = (ctypes.c_ubyte * len(pkt)).from_buffer(pkt)
+                                ev = k32.CreateEventW(None, True, False, None)
+                                ov = _OVERLAPPED(hEvent=ev)
+                                try:
+                                    ok = k32.WriteFile(handle, raw, len(pkt), ctypes.byref(written), ctypes.byref(ov))
+                                    if not ok:
+                                        err = k32.GetLastError()
+                                        if err == 997:  # ERROR_IO_PENDING
+                                            if k32.WaitForSingleObject(ev, 400) == 0:
+                                                locked = True
+                                            else:
+                                                k32.CancelIo(handle)
+                                    else:
+                                        locked = True
+                                finally:
+                                    if ev:
+                                        k32.CloseHandle(ev)
+                                time.sleep(0.05)
                             if locked:
                                 break
                     finally:
@@ -609,6 +868,227 @@ class NativeWindowsGamepad:
             return locked
         except Exception:
             return False
+
+    @staticmethod
+    def _bounce_windows_bt_hid() -> tuple[bool, str]:
+        """Bounce Windows Bluetooth HID service on the paired Pro Controller
+        without deleting the pairing, clearing stale L2CAP/Player-1 state.
+        """
+        if os.name != "nt":
+            return False, "Windows only"
+        try:
+            bt = ctypes.windll.BluetoothAPIs
+
+            class _GUID(ctypes.Structure):
+                _fields_ = [
+                    ("Data1", wintypes.DWORD),
+                    ("Data2", wintypes.WORD),
+                    ("Data3", wintypes.WORD),
+                    ("Data4", ctypes.c_ubyte * 8),
+                ]
+
+            class _SYSTEMTIME(ctypes.Structure):
+                _fields_ = [
+                    ("wYear", wintypes.WORD),
+                    ("wMonth", wintypes.WORD),
+                    ("wDayOfWeek", wintypes.WORD),
+                    ("wDay", wintypes.WORD),
+                    ("wHour", wintypes.WORD),
+                    ("wMinute", wintypes.WORD),
+                    ("wSecond", wintypes.WORD),
+                    ("wMilliseconds", wintypes.WORD),
+                ]
+
+            class _BT_SEARCH(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("fReturnAuthenticated", wintypes.BOOL),
+                    ("fReturnRemembered", wintypes.BOOL),
+                    ("fReturnUnknown", wintypes.BOOL),
+                    ("fReturnConnected", wintypes.BOOL),
+                    ("fIssueInquiry", wintypes.BOOL),
+                    ("cTimeoutMultiplier", ctypes.c_ubyte),
+                    ("hRadio", ctypes.c_void_p),
+                ]
+
+            class _BT_DEV_INFO(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("Address", ctypes.c_uint64),
+                    ("ulClassofDevice", wintypes.ULONG),
+                    ("fConnected", wintypes.BOOL),
+                    ("fRemembered", wintypes.BOOL),
+                    ("fAuthenticated", wintypes.BOOL),
+                    ("stLastSeen", _SYSTEMTIME),
+                    ("stLastUsed", _SYSTEMTIME),
+                    ("szName", ctypes.c_wchar * 248),
+                ]
+
+            bt.BluetoothFindFirstDevice.restype = ctypes.c_void_p
+            bt.BluetoothFindFirstDevice.argtypes = [ctypes.POINTER(_BT_SEARCH), ctypes.POINTER(_BT_DEV_INFO)]
+            bt.BluetoothFindNextDevice.argtypes = [ctypes.c_void_p, ctypes.POINTER(_BT_DEV_INFO)]
+            bt.BluetoothFindDeviceClose.argtypes = [ctypes.c_void_p]
+            bt.BluetoothSetServiceState.restype = wintypes.DWORD
+            bt.BluetoothSetServiceState.argtypes = [ctypes.c_void_p, ctypes.POINTER(_BT_DEV_INFO), ctypes.POINTER(_GUID), wintypes.DWORD]
+
+            # HumanInterfaceDeviceServiceClass_UUID {00001124-0000-1000-8000-00805F9B34FB}
+            hid_uuid = _GUID(
+                0x00001124, 0x0000, 0x1000,
+                (ctypes.c_ubyte * 8)(0x80, 0x00, 0x00, 0x80, 0x5F, 0x9B, 0x34, 0xFB),
+            )
+            sp = _BT_SEARCH(
+                dwSize=ctypes.sizeof(_BT_SEARCH),
+                fReturnAuthenticated=1,
+                fReturnRemembered=1,
+                fReturnConnected=1,
+            )
+            di = _BT_DEV_INFO(dwSize=ctypes.sizeof(_BT_DEV_INFO))
+            h = bt.BluetoothFindFirstDevice(ctypes.byref(sp), ctypes.byref(di))
+            if not h:
+                return False, "No paired Pro Controller found in Windows Bluetooth"
+
+            found_name = ""
+            rc_off = rc_on = -1
+            try:
+                while True:
+                    name = di.szName or ""
+                    if "pro controller" in name.lower() or "nintendo" in name.lower():
+                        found_name = name
+                        rc_off = bt.BluetoothSetServiceState(None, ctypes.byref(di), ctypes.byref(hid_uuid), 0)
+                        time.sleep(0.35)
+                        rc_on = bt.BluetoothSetServiceState(None, ctypes.byref(di), ctypes.byref(hid_uuid), 1)
+                        break
+                    if not bt.BluetoothFindNextDevice(h, ctypes.byref(di)):
+                        break
+            finally:
+                bt.BluetoothFindDeviceClose(h)
+
+            if not found_name:
+                return False, "Pro Controller not found in paired Windows Bluetooth devices"
+            if rc_on == 0:
+                return True, f"Reset Windows Bluetooth HID for {found_name}"
+            return False, f"Windows BT HID service returned code {rc_on} (off={rc_off})"
+        except Exception as exc:
+            return False, f"BT HID reset error: {exc}"
+
+    def reset_player1(self) -> dict:
+        """Reset Windows BT HID + winmm table + send Switch Pro Player 1 LED lock."""
+        if os.name != "nt":
+            return {"ok": False, "message": "Player 1 reset is supported on Windows only"}
+        bt_ok, bt_msg = self._bounce_windows_bt_hid()
+        try:
+            ctypes.windll.winmm.joyConfigChanged(0)
+        except Exception:
+            pass
+        self._force_rescan = True
+        time.sleep(0.25)
+        led_ok = self._lock_switch_pro_player_led()
+        if led_ok:
+            return {"ok": True, "btReset": bt_ok, "ledLocked": True, "message": "Player 1 locked! Controller ready."}
+        if bt_ok:
+            return {"ok": True, "btReset": True, "ledLocked": False, "message": "Windows BT HID reset — press Home or A on controller now."}
+        return {"ok": False, "btReset": False, "ledLocked": False, "message": bt_msg}
+
+    def unpair_bluetooth(self) -> dict:
+        """Remove stale Pro Controller Bluetooth bond via BluetoothRemoveDevice
+        and open Windows Bluetooth settings for fast 1-click re-pairing.
+        """
+        if os.name != "nt":
+            return {"ok": False, "message": "Bluetooth unpair is supported on Windows only"}
+        try:
+            bt = ctypes.windll.BluetoothAPIs
+
+            class _SYSTEMTIME(ctypes.Structure):
+                _fields_ = [
+                    ("wYear", wintypes.WORD),
+                    ("wMonth", wintypes.WORD),
+                    ("wDayOfWeek", wintypes.WORD),
+                    ("wDay", wintypes.WORD),
+                    ("wHour", wintypes.WORD),
+                    ("wMinute", wintypes.WORD),
+                    ("wSecond", wintypes.WORD),
+                    ("wMilliseconds", wintypes.WORD),
+                ]
+
+            class _BT_SEARCH(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("fReturnAuthenticated", wintypes.BOOL),
+                    ("fReturnRemembered", wintypes.BOOL),
+                    ("fReturnUnknown", wintypes.BOOL),
+                    ("fReturnConnected", wintypes.BOOL),
+                    ("fIssueInquiry", wintypes.BOOL),
+                    ("cTimeoutMultiplier", ctypes.c_ubyte),
+                    ("hRadio", ctypes.c_void_p),
+                ]
+
+            class _BT_DEV_INFO(ctypes.Structure):
+                _fields_ = [
+                    ("dwSize", wintypes.DWORD),
+                    ("Address", ctypes.c_uint64),
+                    ("ulClassofDevice", ctypes.c_ulong),
+                    ("fConnected", wintypes.BOOL),
+                    ("fRemembered", wintypes.BOOL),
+                    ("fAuthenticated", wintypes.BOOL),
+                    ("stLastSeen", _SYSTEMTIME),
+                    ("stLastUsed", _SYSTEMTIME),
+                    ("szName", ctypes.c_wchar * 248),
+                ]
+
+            bt.BluetoothFindFirstDevice.restype = ctypes.c_void_p
+            bt.BluetoothFindFirstDevice.argtypes = [ctypes.POINTER(_BT_SEARCH), ctypes.POINTER(_BT_DEV_INFO)]
+            bt.BluetoothFindNextDevice.argtypes = [ctypes.c_void_p, ctypes.POINTER(_BT_DEV_INFO)]
+            bt.BluetoothFindDeviceClose.argtypes = [ctypes.c_void_p]
+            bt.BluetoothRemoveDevice.restype = wintypes.DWORD
+            bt.BluetoothRemoveDevice.argtypes = [ctypes.POINTER(ctypes.c_uint64)]
+
+            sp = _BT_SEARCH(
+                dwSize=ctypes.sizeof(_BT_SEARCH),
+                fReturnAuthenticated=1,
+                fReturnRemembered=1,
+                fReturnConnected=1,
+            )
+            di = _BT_DEV_INFO(dwSize=ctypes.sizeof(_BT_DEV_INFO))
+            h = bt.BluetoothFindFirstDevice(ctypes.byref(sp), ctypes.byref(di))
+            removed: list[str] = []
+            if h:
+                try:
+                    while True:
+                        name = di.szName or ""
+                        if "pro controller" in name.lower() or "nintendo" in name.lower():
+                            addr = ctypes.c_uint64(di.Address)
+                            rc = bt.BluetoothRemoveDevice(ctypes.byref(addr))
+                            if rc == 0:
+                                removed.append(name)
+                        if not bt.BluetoothFindNextDevice(h, ctypes.byref(di)):
+                            break
+                finally:
+                    bt.BluetoothFindDeviceClose(h)
+
+            try:
+                ctypes.windll.winmm.joyConfigChanged(0)
+            except Exception:
+                pass
+            self._force_rescan = True
+
+            try:
+                os.startfile("ms-settings:bluetooth")
+            except Exception:
+                pass
+
+            if removed:
+                return {
+                    "ok": True,
+                    "removed": removed,
+                    "message": f"Forgot {', '.join(removed)} & opened Bluetooth Settings — hold Sync (3s) and pair Pro Controller.",
+                }
+            return {
+                "ok": True,
+                "removed": [],
+                "message": "No paired Pro Controller found — opened Bluetooth Settings. Hold Sync (3s) to pair.",
+            }
+        except Exception as exc:
+            return {"ok": False, "message": f"Unpair error: {exc}"}
 
     def _poll_loop(self) -> None:
         winmm = ctypes.windll.winmm
@@ -621,6 +1101,10 @@ class NativeWindowsGamepad:
         miss_count = 0
 
         while not self._stop:
+            if self._force_rescan:
+                self._force_rescan = False
+                active_id = None
+                led_locked = False
             found = False
             ids = [active_id] if active_id is not None else list(range(num_devs))
             for idx in ids:
@@ -674,6 +1158,7 @@ class NativeWindowsGamepad:
             self._prev_pov = pov
 
             twist_held = bool(btns & (1 << 4))  # L bumper
+            climb_held = bool(btns & (1 << 5))  # R bumper
 
             # Button edges (Switch Pro Windows HID: B=0, A=1, Y=2, X=3, L=4, R=5, ZL=6, ZR=7, -=8, +=9)
             if just_btns & (1 << 1):  # A -> Wake
@@ -701,15 +1186,23 @@ class NativeWindowsGamepad:
             now = time.monotonic()
             scale = 0.55 if self.precision else 1.0
 
-            # ZL (bit 6) lowers height, ZR (bit 7) raises height
+            # ZL (bit 6) lowers height, ZR (bit 7) raises height (25..55 mm total bodyLift)
             if not twist_held and (btns & ((1 << 6) | (1 << 7))) and (now - self._last_cmd) > 0.12:
                 delta = (1 if (btns & (1 << 7)) else 0) - (1 if (btns & (1 << 6)) else 0)
                 if delta != 0:
-                    self.target_height = clamp_int(self.target_height + delta * 3, 0, 45)
+                    self.target_height = clamp_int(self.target_height + delta * 3, 25, 55)
                     self.client.send_command({"type": "height", "height": self.target_height})
                     self._last_cmd = now
 
-            if twist_held:
+            if climb_held:
+                if (now - self._last_cmd) > 0.35:
+                    if ly > 0.45:
+                        self.client.send_command({"type": "climb", "dir": -1})
+                        self._last_cmd = now
+                    elif ly < -0.45:
+                        self.client.send_command({"type": "climb", "dir": 1})
+                        self._last_cmd = now
+            elif twist_held:
                 if (now - self._last_cmd) > 0.05:
                     xm = clamp_int(lx * 25 * scale, -30, 30)
                     ym = clamp_int(-ly * 25 * scale, -30, 30)
@@ -812,11 +1305,42 @@ def make_handler(client: HexapodClient, gamepad: NativeWindowsGamepad):
 
             if self.path == "/api/cmd":
                 self._send_json(client.send_command(data))
+            elif self.path == "/api/gamepad/reset":
+                self._send_json(gamepad.reset_player1())
+            elif self.path == "/api/gamepad/unpair":
+                self._send_json(gamepad.unpair_bluetooth())
             elif self.path == "/api/gamepad":
                 self._send_json({"ok": True, "gamepad": gamepad.set_config(data)})
             elif self.path == "/api/connect":
-                host = data.get("host", "")
-                if host == "auto":
+                host = str(data.get("host", "")).strip()
+                if host == "auto_rf24":
+                    port, has_ack, scanned = discover_rf24_dongle(client)
+                    if port:
+                        rf_host = f"RF24:{port}"
+                        ok, err = client.connect_now(rf_host)
+                        if ok:
+                            with client.lock:
+                                client.rf24_ack = has_ack
+                            self._send_json({
+                                "ok": True,
+                                "host": rf_host,
+                                "connected": True,
+                                "rf24Ack": has_ack,
+                                "message": (
+                                    f"RF24 dongle linked on {port} (robot ACK OK)"
+                                    if has_ack
+                                    else f"RF24 dongle found on {port} — waiting for robot power/ACK"
+                                ),
+                            })
+                        else:
+                            self._send_json({"ok": False, "host": rf_host, "connected": False, "error": err})
+                    else:
+                        scanned_str = ", ".join(scanned) if scanned else "none"
+                        err_msg = f"No RF24 USB dongle found (scanned COM ports: {scanned_str}). Plug in the flashed Remote and retry."
+                        with client.lock:
+                            client.last_error = err_msg
+                        self._send_json({"ok": False, "connected": False, "error": err_msg})
+                elif host == "auto":
                     found = discover_hexapod()
                     if found:
                         ok, err = client.connect_now(found)
@@ -848,18 +1372,19 @@ class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 def main() -> int:
     parser = argparse.ArgumentParser(description="Switch Pro & Note 9 Web Controller for Freenove Hexapod V3")
     parser.add_argument("--host", help="Hexapod IP (e.g. 127.0.0.1 for emulator, 192.168.4.1 for SoftAP, or omit to auto-discover)")
+    parser.add_argument("--serial", help="Use Freenove Remote on COM port as a low-latency nRF24L01+ USB dongle (e.g. COM4)")
     parser.add_argument("--port", type=int, default=8085, help="Web UI port (default: 8085)")
     parser.add_argument("--no-browser", action="store_true", help="Do not open PC browser automatically")
     args = parser.parse_args()
 
-    target = args.host
+    target = f"RF24:{args.serial.strip().upper()}" if args.serial else args.host
     if not target:
         print("Scanning LAN for Freenove Hexapod V3 (port 65535)...")
         target = discover_hexapod()
         if target:
             print(f"Found hexapod at {target}:{HEXAPOD_PORT}")
         else:
-            print("Hexapod not found yet — you can enter an IP or click Auto-Discover in the web UI.")
+            print("Hexapod not found yet — enter an IP, click Auto Wi-Fi, or type COM4 for RF24 USB Dongle in the web UI.")
 
     client = HexapodClient(target)
     gamepad = NativeWindowsGamepad(client)

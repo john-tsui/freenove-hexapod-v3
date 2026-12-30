@@ -91,6 +91,7 @@ private:
   byte moveBodyParameters[3];
   byte rotateBodyParameters[3];
   byte twistBodyParameters[6];
+  byte climbPoseParameters[1];
 
   void HandleOrder(byte data[], OrderSource orderSource);
 

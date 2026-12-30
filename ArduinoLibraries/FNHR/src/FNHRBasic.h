@@ -318,6 +318,7 @@ public:
   void RotateBody(float x, float y, float z);
 
   void TwistBody(Point move, Point rotate);
+  void ClimbPose(int dir);
 
   void InitialState();
 
@@ -345,8 +346,8 @@ private:
   const float crawlLength = 60;
   const float turnAngle = 18;
 
-  const float legLift = 35;
-  const float legLiftSpeed = 7.5;
+  const float legLift = 30;
+  const float legLiftSpeed = 5.0;
   const float defaultBodyLift = 25;
   float bodyLift = defaultBodyLift;
   const float bodyLiftSpeed = 1;
@@ -355,6 +356,7 @@ private:
 
   int crawlSteps = 2;
   int legMoveIndex = 1;
+  byte climbStage = 0;
 
   bool CheckCrawlPoints(RobotLegsPoints points);
 

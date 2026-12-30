@@ -83,6 +83,13 @@ private:
   byte rf24OutData[outDataSize];
   byte rf24OutDataCounter = 0;
 
+  // USB-to-RF24 dongle bridge state
+  byte serialInData[outDataSize];
+  byte serialInDataCounter = 0;
+  unsigned long usbDongleActiveUntilMillis = 0;
+  const unsigned int usbDongleHoldMs = 2000;
+  bool PollUsbDongle();
+
   const unsigned int rf24WriteInterval = 20;
   unsigned long lastRf24WriteMillis = 0;
   bool lastRf24Connected = false;

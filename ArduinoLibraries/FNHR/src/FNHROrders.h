@@ -82,6 +82,7 @@ public:
   static const byte requestMoveBody = 114;          // [order] [64 + x] [64 + y] [64 + z]
   static const byte requestRotateBody = 116;        // [order] [64 + x] [64 + y] [64 + z]
   static const byte requestTwistBody = 118;         // [order] [64 + xMove] [64 + yMove] [64 + zMove] [64 + xRotate] [64 + yRotate] [64 + zRotate]
+  static const byte requestClimbPose = 120;         // [order] [64 + dir] (dir < 0: rear-back & reach up; dir > 0: advance, plant & haul up; 0: center)
 
   // Universal responded orders, range is 21 ~ 127
   // These orders are used to respond orders without proprietary response orders.

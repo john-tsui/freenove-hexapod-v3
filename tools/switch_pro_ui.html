@@ -200,6 +200,8 @@
   <div class="row">
     <span class="pill"><span id="robotDot" class="dot"></span><span id="robotStatus">Disconnected</span></span>
     <span class="pill"><span id="padDot" class="dot"></span><span id="padStatus">No Controller (Press any button)</span></span>
+    <button id="btnResetP1" style="padding:5px 10px;font-size:0.76rem;" title="Reset Windows Bluetooth HID &amp; re-lock Switch Pro Player 1">Reset P1</button>
+    <button id="btnUnpairBT" class="danger" style="padding:5px 10px;font-size:0.76rem;" title="Forget Pro Controller in Windows Bluetooth &amp; open pairing settings">Re-pair BT</button>
   </div>
 </header>
 
@@ -229,9 +231,10 @@
   <section class="card">
     <h2>Connection</h2>
     <div class="row">
-      <input id="hostInput" type="text" placeholder="Robot IP (e.g. 192.168.1.42 or 127.0.0.1)">
+      <input id="hostInput" type="text" placeholder="IP (192.168.1.60) or RF24 COM port (COM4)">
       <button class="primary" id="btnConnect">Connect</button>
-      <button id="btnAuto">Auto</button>
+      <button id="btnAuto">Auto Wi-Fi</button>
+      <button id="btnAutoRf24">Search RF24</button>
       <button id="btnEmu">Emulator</button>
     </div>
     <div id="connMsg" style="margin-top:6px;font-size:0.78rem;color:var(--muted);min-height:1.1em;"></div>
@@ -245,6 +248,11 @@
       <button id="gait1" class="active-gait">Tripod (↑)</button>
       <button id="gait2">Ripple (←/→)</button>
       <button id="gait3">Wave (↓)</button>
+    </div>
+    <div class="row" style="margin-top:10px;">
+      <button id="btnClimbBack" title="Hold R + Left Stick Down">Climb: Rear Up (R+↓)</button>
+      <button id="btnClimbFwd" title="Hold R + Left Stick Up">Climb: Haul Up (R+↑)</button>
+      <button id="btnClimbCenter">Climb Center</button>
     </div>
   </section>
 
@@ -263,7 +271,7 @@
     </div>
     <div class="slider-row">
       <span style="font-size:0.8rem;">Body Height</span>
-      <input id="heightSlider" type="range" min="0" max="45" value="25">
+      <input id="heightSlider" type="range" min="25" max="55" value="25">
       <span id="heightVal" class="badge">25 mm</span>
     </div>
     <div class="slider-row">
@@ -307,6 +315,7 @@
       <li><strong>Left Stick:</strong> Omni-directional walk / crab strafe</li>
       <li><strong>Right Stick X:</strong> Turn left / right</li>
       <li><strong>Hold L + Sticks:</strong> 6-DOF Body Shift &amp; Pitch/Roll Twist</li>
+      <li><strong>Hold R + Left Stick ↓ / ↑:</strong> Climb Mode — Rear-Back &amp; Reach Up / Plant &amp; Haul Up</li>
       <li><strong>ZL / ZR:</strong> Lower / Raise body height (0–45 mm)</li>
       <li><strong>D-Pad ↑ / ←→ / ↓:</strong> Tripod / Ripple / Wave gait</li>
       <li><strong>A / B:</strong> Wake / Sleep &nbsp;·&nbsp; <strong>X:</strong> Center Twist &nbsp;·&nbsp; <strong>+:</strong> Reset &nbsp;·&nbsp; <strong>-:</strong> Precision Mode</li>
@@ -349,7 +358,7 @@ function mirrorCommand(entry) {
   else if (t === 'switch') sim.enqueueCommand('switchMode');
   else if (t === 'reset') sim.enqueueCommand('bootState');
   else if (t === 'gait') sim.enqueueCommand('actionGroup', { group: entry.group ?? 1 });
-  else if (t === 'height') sim.enqueueCommand('changeBodyHeight', { height: entry.height ?? 25 });
+  else if (t === 'height') sim.enqueueCommand('changeBodyHeight', { height: Math.max(0, (entry.height ?? 25) - 25) });
   else if (t === 'twist') {
     sim.enqueueCommand('twistBody', {
       xMove: -(entry.xm ?? 0),
@@ -359,6 +368,10 @@ function mirrorCommand(entry) {
       yRotate: entry.yr ?? 0,
       zRotate: -(entry.zr ?? 0),
     });
+  } else if (t === 'climb') {
+    const d = entry.dir ?? 0;
+    $('mCmd').textContent = d < 0 ? 'climb: Rear Up' : d > 0 ? 'climb: Haul Up' : 'climb: Center';
+    if (d === 0) sim.enqueueCommand('centerLegs');
   } else if (t === 'crawl') {
     if (sim._commandQueue.length < 2) {
       // Physical robot uses +X=Left, +angle=TurnRight; WebGL sim uses +X=Right, +yaw=CCW(Left)
@@ -438,19 +451,28 @@ async function sendCmd(payload, priority = false) {
 
 async function connectHost(host) {
   const autoBtn = $('btnAuto');
+  const rfBtn = $('btnAutoRf24');
   const connBtn = $('btnConnect');
   const msgEl = $('connMsg');
   const isAuto = host === 'auto';
+  const isRfAuto = host === 'auto_rf24';
   autoBtn.disabled = true;
+  rfBtn.disabled = true;
   connBtn.disabled = true;
   if (isAuto) {
     autoBtn.textContent = 'Scanning...';
     msgEl.style.color = 'var(--accent)';
     msgEl.textContent = 'Scanning LAN, SoftAP (192.168.4.1), and Emulator (127.0.0.1)...';
+  } else if (isRfAuto) {
+    rfBtn.textContent = 'Scanning RF24...';
+    msgEl.style.color = 'var(--accent)';
+    msgEl.textContent = 'Scanning COM ports for Freenove Remote RF24 USB dongle...';
   } else if (host) {
     connBtn.textContent = 'Connecting...';
     msgEl.style.color = 'var(--muted)';
-    msgEl.textContent = `Connecting to ${host}:65535...`;
+    msgEl.textContent = /^((RF24:)?COM\d+)$/i.test(host)
+      ? `Opening RF24 USB dongle on ${host.toUpperCase()}...`
+      : `Connecting to ${host}:65535...`;
   }
   try {
     const res = await fetch('/api/connect', {
@@ -461,8 +483,12 @@ async function connectHost(host) {
     const data = await res.json();
     if (data.host) $('hostInput').value = data.host;
     if (data.ok && data.connected) {
-      msgEl.style.color = 'var(--ok)';
-      msgEl.textContent = `Connected to ${data.host}:65535`;
+      msgEl.style.color = data.rf24Ack === false ? 'var(--warn)' : 'var(--ok)';
+      msgEl.textContent = data.message || (
+        String(data.host || '').startsWith('RF24:')
+          ? `Connected via ${data.host}`
+          : `Connected to ${data.host}:65535`
+      );
     } else {
       msgEl.style.color = 'var(--err)';
       msgEl.textContent = data.error || 'Connection failed';
@@ -472,18 +498,72 @@ async function connectHost(host) {
     msgEl.textContent = 'Bridge request failed: ' + err.message;
   } finally {
     autoBtn.disabled = false;
+    rfBtn.disabled = false;
     connBtn.disabled = false;
-    autoBtn.textContent = 'Auto';
+    autoBtn.textContent = 'Auto Wi-Fi';
+    rfBtn.textContent = 'Search RF24';
     connBtn.textContent = 'Connect';
   }
 }
 
 $('btnConnect').onclick = () => connectHost($('hostInput').value.trim());
 $('btnAuto').onclick = () => connectHost('auto');
+$('btnAutoRf24').onclick = () => connectHost('auto_rf24');
 $('btnEmu').onclick = () => connectHost('127.0.0.1');
+$('btnResetP1').onclick = async () => {
+  const btn = $('btnResetP1');
+  const msgEl = $('connMsg');
+  btn.disabled = true;
+  btn.textContent = 'Resetting...';
+  msgEl.style.color = 'var(--accent)';
+  msgEl.textContent = 'Resetting Windows Bluetooth HID & Player 1 lock...';
+  try {
+    const res = await fetch('/api/gamepad/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json();
+    msgEl.style.color = data.ok ? 'var(--ok)' : 'var(--err)';
+    msgEl.textContent = data.message || (data.ok ? 'Player 1 reset complete' : 'Reset failed');
+  } catch (err) {
+    msgEl.style.color = 'var(--err)';
+    msgEl.textContent = 'Reset P1 failed: ' + err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Reset P1';
+  }
+};
+$('btnUnpairBT').onclick = async () => {
+  const btn = $('btnUnpairBT');
+  const msgEl = $('connMsg');
+  btn.disabled = true;
+  btn.textContent = 'Forgetting...';
+  msgEl.style.color = 'var(--accent)';
+  msgEl.textContent = 'Removing stale Pro Controller Bluetooth bond & opening Windows Bluetooth...';
+  try {
+    const res = await fetch('/api/gamepad/unpair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const data = await res.json();
+    msgEl.style.color = data.ok ? 'var(--ok)' : 'var(--err)';
+    msgEl.textContent = data.message || 'Opened Bluetooth Settings';
+  } catch (err) {
+    msgEl.style.color = 'var(--err)';
+    msgEl.textContent = 'Re-pair BT failed: ' + err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Re-pair BT';
+  }
+};
 $('btnWake').onclick = () => sendCmd({ type: 'active' }, true);
 $('btnSleep').onclick = () => sendCmd({ type: 'sleep' }, true);
 $('btnReset').onclick = () => sendCmd({ type: 'reset' }, true);
+$('btnClimbBack').onclick = () => sendCmd({ type: 'climb', dir: -1 }, true);
+$('btnClimbFwd').onclick = () => sendCmd({ type: 'climb', dir: 1 }, true);
+$('btnClimbCenter').onclick = () => sendCmd({ type: 'climb', dir: 0 }, true);
 $('btnCenter').onclick = () => {
   targetHeight = 25;
   $('heightSlider').value = 25;
@@ -634,7 +714,7 @@ function pollGamepad() {
     if (!twistHeld && (pressed(6) || pressed(7))) {
       const delta = (pressed(7) ? 1 : 0) - (pressed(6) ? 1 : 0);
       if (delta !== 0 && performance.now() - lastSend > 120) {
-        targetHeight = Math.max(0, Math.min(45, targetHeight + delta * 3));
+        targetHeight = Math.max(25, Math.min(55, targetHeight + delta * 3));
         $('heightSlider').value = targetHeight;
         $('heightVal').textContent = targetHeight + ' mm';
         sendCmd({ type: 'height', height: targetHeight });

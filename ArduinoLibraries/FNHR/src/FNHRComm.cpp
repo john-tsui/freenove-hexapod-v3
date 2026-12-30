@@ -506,6 +506,12 @@ void Communication::HandleOrder(byte inData[], OrderSource orderSource)
     twistBodyParameters[5] = inData[7];
     outData[outDataCounter++] = Orders::orderStart;
   }
+  else if (inData[1] == Orders::requestClimbPose)
+  {
+    blockedOrder = inData[1];
+    climbPoseParameters[0] = inData[2];
+    outData[outDataCounter++] = Orders::orderStart;
+  }
   outData[outDataCounter++] = Orders::transEnd;
 
   if (orderSource == OrderSource::FromSerial)
@@ -631,6 +637,12 @@ void Communication::UpdateBlockedOrder()
     float yRotate = twistBodyParameters[4] - 64;
     float zRotate = twistBodyParameters[5] - 64;
     robotAction.TwistBody(Point(xMove, yMove, zMove), Point(xRotate, yRotate, zRotate));
+  }
+  else if (blockedOrder == Orders::requestClimbPose)
+  {
+    SaveRobotBootState(Robot::State::Boot);
+    int dir = (int)climbPoseParameters[0] - 64;
+    robotAction.ClimbPose(dir);
   }
 
   noInterrupts();

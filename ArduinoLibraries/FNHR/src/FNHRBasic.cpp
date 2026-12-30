@@ -943,6 +943,7 @@ void RobotAction::SleepMode()
 
   legsState = LegsState::CrawlState;
   mode = Mode::Sleep;
+  climbStage = 0;
   robot.SleepServos();
 }
 
@@ -966,6 +967,7 @@ void RobotAction::ResetAndSleep()
   mode = Mode::Sleep;
   legsState = LegsState::CrawlState;
   legMoveIndex = 1;
+  climbStage = 0;
   lastChangeLegsStatePoints = initialPoints;
   robot.SleepServos();
 }
@@ -1124,6 +1126,7 @@ void RobotAction::Crawl(float x, float y, float angle)
     InitialState();
   if (mode != Mode::Active)
     ActiveMode();
+  climbStage = 0;
 
   if (x == 0 && y == 0 && angle == 0)
   {
@@ -1196,8 +1199,11 @@ void RobotAction::Crawl(float x, float y, float angle)
           points3.leg3.z = -bodyLift;
           points3.leg5.z = -bodyLift;
         }
-        LegsMoveTo(points2, 1, legLiftSpeed);
-        LegsMoveTo(points3, 1, legLiftSpeed);
+        if (robot.CheckPoints(points3))
+        {
+          LegsMoveTo(points2, 1, legLiftSpeed);
+          LegsMoveTo(points3, 1, legLiftSpeed);
+        }
       }
       break;
     case 2:
@@ -1216,8 +1222,11 @@ void RobotAction::Crawl(float x, float y, float angle)
           points3.leg4.z = -bodyLift;
           points3.leg6.z = -bodyLift;
         }
-        LegsMoveTo(points2, 2, legLiftSpeed);
-        LegsMoveTo(points3, 2, legLiftSpeed);
+        if (robot.CheckPoints(points3))
+        {
+          LegsMoveTo(points2, 2, legLiftSpeed);
+          LegsMoveTo(points3, 2, legLiftSpeed);
+        }
       }
       break;
     }
@@ -1230,30 +1239,36 @@ void RobotAction::Crawl(float x, float y, float angle)
       points3.leg1 = points5.leg1;
       points2.leg6 = points4.leg6;
       points3.leg6 = points5.leg6;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg1.z = points1.leg1.z;
-          points3.leg6.z = points1.leg6.z;
+          points3.leg1.z = -bodyLift;
+          points3.leg6.z = -bodyLift;
         }
-        LegsMoveTo(points2, 1, legLiftSpeed);
-        LegsMoveTo(points3, 1, legLiftSpeed);
+        if (robot.CheckPoints(points3))
+        {
+          LegsMoveTo(points2, 1, legLiftSpeed);
+          LegsMoveTo(points3, 1, legLiftSpeed);
+        }
       }
       break;
     case 2:
       points2.leg5 = points4.leg5;
       points3.leg5 = points5.leg5;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg5.z = points1.leg5.z;
+          points3.leg5.z = -bodyLift;
         }
-        LegsMoveTo(points2, 5, legLiftSpeed);
-        LegsMoveTo(points3, 5, legLiftSpeed);
+        if (robot.CheckPoints(points3))
+        {
+          LegsMoveTo(points2, 5, legLiftSpeed);
+          LegsMoveTo(points3, 5, legLiftSpeed);
+        }
       }
       break;
     case 3:
@@ -1261,30 +1276,36 @@ void RobotAction::Crawl(float x, float y, float angle)
       points3.leg3 = points5.leg3;
       points2.leg4 = points4.leg4;
       points3.leg4 = points5.leg4;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg3.z = points1.leg3.z;
-          points3.leg4.z = points1.leg4.z;
+          points3.leg3.z = -bodyLift;
+          points3.leg4.z = -bodyLift;
         }
-        LegsMoveTo(points2, 3, legLiftSpeed);
-        LegsMoveTo(points3, 3, legLiftSpeed);
+        if (robot.CheckPoints(points3))
+        {
+          LegsMoveTo(points2, 3, legLiftSpeed);
+          LegsMoveTo(points3, 3, legLiftSpeed);
+        }
       }
       break;
     case 4:
       points2.leg2 = points4.leg2;
       points3.leg2 = points5.leg2;
-      if (CheckCrawlPoints(points2))
+      if (CheckCrawlPoints(points2) && robot.CheckPoints(points2))
       {
-        if (!CheckCrawlPoints(points3))
+        if (!CheckCrawlPoints(points3) || !robot.CheckPoints(points3))
         {
           points3 = points2;
-          points3.leg2.z = points1.leg2.z;
+          points3.leg2.z = -bodyLift;
         }
-        LegsMoveTo(points2, 2, legLiftSpeed);
-        LegsMoveTo(points3, 2, legLiftSpeed);
+        if (robot.CheckPoints(points3))
+        {
+          LegsMoveTo(points2, 2, legLiftSpeed);
+          LegsMoveTo(points3, 2, legLiftSpeed);
+        }
       }
       break;
     }
@@ -1390,6 +1411,7 @@ void RobotAction::ChangeBodyHeight(float height)
     InitialState();
   if (mode != Mode::Active)
     ActiveMode();
+  climbStage = 0;
 
   height = constrain(height, 0, 35);
   bodyLift = defaultBodyLift + height;
@@ -1406,6 +1428,80 @@ void RobotAction::ChangeBodyHeight(float height)
 
   LegsMoveTo(points, bodyLiftSpeed);
 
+  legsState = LegsState::CrawlState;
+}
+
+void RobotAction::ClimbPose(int dir)
+{
+  ActionState();
+  if (legsState != LegsState::CrawlState)
+    InitialState();
+  if (mode != Mode::Active)
+    ActiveMode();
+
+  if (dir == 0)
+  {
+    climbStage = 0;
+    CenterLegs();
+    legsState = LegsState::CrawlState;
+    return;
+  }
+
+  if (dir < 0)
+  {
+    // Pull stick BACK -> Rear-Back & Reach Up (only run if not already reared up)
+    if (climbStage == 1)
+      return;
+
+    // 1a: Lift & swing rear legs (L3, L6) to face backwards behind rear hips
+    RobotLegsPoints s1aLift(
+      Point(-90, 109, -25), Point(-129, 0, -25), Point(-65, -126, 8),
+      Point(90, 109, -25),  Point(129, 0, -25),  Point(65, -126, 8));
+    RobotLegsPoints s1aPlant(
+      Point(-90, 109, -25), Point(-129, 0, -25), Point(-56, -132, -25),
+      Point(90, 109, -25),  Point(129, 0, -25),  Point(56, -132, -25));
+    // 1b: Shift body backwards so CoM anchors over rear/middle legs
+    RobotLegsPoints s1bBack(
+      Point(-90, 126, -25), Point(-129, 22, -25), Point(-56, -110, -25),
+      Point(90, 126, -25),  Point(129, 22, -25),  Point(56, -110, -25));
+    // 1c: Squat tail down (pitch body down towards back) & raise front 2 legs (L1, L4) high
+    RobotLegsPoints s1cRearUp(
+      Point(-84, 122, 42),  Point(-126, 22, -26), Point(-56, -110, -4),
+      Point(84, 122, 42),   Point(126, 22, -26),  Point(56, -110, -4));
+
+    if (robot.CheckPoints(s1aLift) && robot.CheckPoints(s1aPlant))
+    {
+      LegsMoveTo(s1aLift, 3, legLiftSpeed);
+      LegsMoveTo(s1aPlant, 3, legLiftSpeed);
+    }
+    LegsMoveTo(s1bBack, 1.5);
+    LegsMoveTo(s1cRearUp, 2.0);
+    climbStage = 1;
+    legsState = LegsState::CrawlState;
+    return;
+  }
+
+  // Push stick FORWARD -> Move body forward, bring front 2 legs down, and push forward & up
+  if (climbStage == 2)
+    return;
+
+  // 2a: Move body forward while keeping front legs (L1, L4) raised over the ledge
+  RobotLegsPoints s2aFwd(
+    Point(-84, 126, 42),  Point(-126, -6, -26), Point(-58, -130, -8),
+    Point(84, 126, 42),   Point(126, -6, -26),  Point(58, -130, -8));
+  // 2b: Bring front 2 legs (L1, L4) down to hook/plant on the ledge
+  RobotLegsPoints s2bPlant(
+    Point(-86, 122, 10),  Point(-126, -6, -26), Point(-58, -130, -8),
+    Point(86, 122, 10),   Point(126, -6, -26),  Point(58, -130, -8));
+  // 2c: Push forward and UP (all 6 legs drive downward & back to haul chassis up)
+  RobotLegsPoints s2cHaul(
+    Point(-90, 96, -34),  Point(-124, -24, -44), Point(-62, -136, -38),
+    Point(90, 96, -34),   Point(124, -24, -44),  Point(62, -136, -38));
+
+  LegsMoveTo(s2aFwd, 1.5);
+  LegsMoveTo(s2bPlant, 1, legLiftSpeed);
+  LegsMoveTo(s2cHaul, 1.5);
+  climbStage = 2;
   legsState = LegsState::CrawlState;
 }
 
